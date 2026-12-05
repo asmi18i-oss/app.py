@@ -1,0 +1,158 @@
+import os
+import json
+import asyncio
+import textwrap
+import subprocess
+import requests
+import edge_tts
+from PIL import Image, ImageDraw, ImageFont
+
+GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
+FB_PAGE_ID = os.environ["FB_PAGE_ID"].strip()
+META_ACCESS_TOKEN = os.environ["META_ACCESS_TOKEN"].strip()
+
+
+def generate_script():
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    prompt = (
+        "Write a funny, relatable 15-second Hinglish comedy/satire reel script in Roman English letters "
+        "(no Devanagari script) for a Facebook comedy page named 'Cockroach Janta Party JH01'. "
+        "Return ONLY valid JSON with keys: "
+        "'hook' (max 6 words), "
+        "'lines' (list of 4 short punchy lines, max 10 words each), and "
+        "'caption' (engaging caption with 4 viral hashtags)."
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json"}
+    }
+    try:
+        res = requests.post(url, json=payload, timeout=30)
+        res.raise_for_status()
+        text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
+        return json.loads(text)
+    except Exception as e:
+        print("Gemini fallback used:", e)
+        return {
+            "hook": "Jharkhand Ke Ladkon Ka Swag!",
+            "lines": [
+                "Subah uthte hi pehla kaam chai aur gyaan.",
+                "Budget zero hai par confidence Ambani level.",
+                "Dost bole bhai plan kya hai, hum bole bas chal.",
+                "Follow karo Cockroach Janta Party JH01!"
+            ],
+            "caption": "Relatable hai toh share karo! 😂🔥 #Reels #Comedy #Ranchi #Trending"
+        }
+
+
+async def make_voiceover(full_text, out_mp3):
+    communicate = edge_tts.Communicate(full_text, voice="hi-IN-MadhurNeural", rate="+5%")
+    await communicate.save(out_mp3)
+
+
+def get_font(size):
+    try:
+        return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
+    except Exception:
+        return ImageFont.load_default()
+
+
+def build_video(script_data, audio_path, out_mp4):
+    probe = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", audio_path
+    ]).decode().strip()
+    total_dur = max(float(probe), 6.0)
+
+    slides = [script_data["hook"]] + script_data["lines"]
+    colors = [(15, 18, 38), (28, 14, 48), (12, 34, 46), (42, 16, 32), (18, 28, 22)]
+    accents = [(0, 229, 255), (255, 64, 129), (255, 214, 0), (105, 240, 174), (255, 110, 64)]
+
+    title_font = get_font(68)
+    tag_font = get_font(36)
+    os.makedirs("frames", exist_ok=True)
+
+    for idx, line in enumerate(slides):
+        img = Image.new("RGB", (1080, 1920), colors[idx % len(colors)])
+        draw = ImageDraw.Draw(img)
+        accent = accents[idx % len(accents)]
+
+        draw.rectangle([60, 140, 1020, 1780], outline=accent, width=6)
+        draw.text((110, 200), "COCKROACH JANTA PARTY JH01", fill=accent, font=tag_font)
+
+        wrapped = textwrap.fill(line, width=20)
+        bbox = draw.multiline_textbbox((0, 0), wrapped, font=title_font, spacing=24)
+        w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        draw.multiline_text(
+            ((1080 - w) / 2, (1920 - h) / 2),
+            wrapped, fill=(255, 255, 255), font=title_font, align="center", spacing=24
+        )
+        img.save(f"frames/slide_{idx}.png")
+
+    slide_dur = total_dur / len(slides)
+    concat_lines = []
+    for idx in range(len(slides)):
+        concat_lines.append(f"file 'frames/slide_{idx}.png'")
+        concat_lines.append(f"duration {slide_dur:.2f}")
+    concat_lines.append(f"file 'frames/slide_{len(slides)-1}.png'")
+
+    with open("slides.txt", "w") as f:
+        f.write("\n".join(concat_lines))
+
+    subprocess.run([
+        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "slides.txt",
+        "-i", audio_path, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-shortest", out_mp4
+    ], check=True)
+
+
+def publish_facebook_reel(video_path, caption):
+    base_url = f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/video_reels"
+
+    start_res = requests.post(base_url, data={
+        "upload_phase": "start",
+        "access_token": META_ACCESS_TOKEN
+    }, timeout=30).json()
+
+    if "video_id" not in start_res:
+        raise RuntimeError(f"Start upload failed: {start_res}")
+
+    video_id = start_res["video_id"]
+    upload_url = start_res["upload_url"]
+
+    file_size = os.path.getsize(video_path)
+    with open(video_path, "rb") as vf:
+        video_bytes = vf.read()
+
+    up_res = requests.post(
+        upload_url,
+        headers={
+            "Authorization": f"OAuth {META_ACCESS_TOKEN}",
+            "offset": "0",
+            "file_size": str(file_size)
+        },
+        data=video_bytes,
+        timeout=120
+    ).json()
+    print("Upload response:", up_res)
+
+    fin_res = requests.post(base_url, data={
+        "upload_phase": "finish",
+        "video_id": video_id,
+        "video_state": "PUBLISHED",
+        "description": caption,
+        "access_token": META_ACCESS_TOKEN
+    }, timeout=60).json()
+    print("Publish response:", fin_res)
+
+    if not fin_res.get("success") and "id" not in fin_res:
+        raise RuntimeError(f"Publish failed: {fin_res}")
+
+
+if __name__ == "__main__":
+    data = generate_script()
+    full_narration = data["hook"] + ". " + " ".join(data["lines"])
+    asyncio.run(make_voiceover(full_narration, "voice.mp3"))
+    build_video(data, "voice.mp3", "reel.mp4")
+    publish_facebook_reel("reel.mp4", data["caption"])
+    print("Reel published successfully!")
