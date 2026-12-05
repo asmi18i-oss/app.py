@@ -11,8 +11,48 @@ import edge_tts
 from PIL import Image, ImageDraw, ImageFont
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
-FB_PAGE_ID = os.environ["FB_PAGE_ID"].strip()
-META_ACCESS_TOKEN = os.environ["META_ACCESS_TOKEN"].strip()
+RAW_PAGE_ID = os.environ["FB_PAGE_ID"].strip()
+RAW_ACCESS_TOKEN = os.environ["META_ACCESS_TOKEN"].strip()
+
+
+def resolve_page_credentials():
+    # Case 1: User Access Token -> fetch Page ID & Page Token from /me/accounts
+    acc_res = requests.get(
+        "https://graph.facebook.com/v21.0/me/accounts",
+        params={"access_token": RAW_ACCESS_TOKEN},
+        timeout=30
+    ).json()
+
+    if "data" in acc_res:
+        pages = acc_res["data"]
+        if not pages:
+            raise RuntimeError(
+                "Token mein koi Facebook Page nahi mila! Graph API Explorer mein "
+                "'pages_show_list', 'pages_read_engagement', aur 'pages_manage_posts' "
+                "permissions add karke dubara token generate karein."
+            )
+        chosen = None
+        for p in pages:
+            if p.get("id") == RAW_PAGE_ID or "cockroach" in p.get("name", "").lower():
+                chosen = p
+                break
+        if not chosen:
+            chosen = pages[0]
+        print(f"Resolved Page via /me/accounts: {chosen.get('name')} ({chosen.get('id')})")
+        return chosen["id"], chosen["access_token"]
+
+    # Case 2: Already a Page Access Token -> fetch exact Page ID from /me
+    me_res = requests.get(
+        "https://graph.facebook.com/v21.0/me",
+        params={"fields": "id,name", "access_token": RAW_ACCESS_TOKEN},
+        timeout=30
+    ).json()
+
+    if "id" in me_res:
+        print(f"Resolved Page via /me: {me_res.get('name')} ({me_res.get('id')})")
+        return me_res["id"], RAW_ACCESS_TOKEN
+
+    raise RuntimeError(f"Invalid Meta Token or Permissions: {me_res}")
 
 
 def get_ffmpeg():
@@ -46,11 +86,11 @@ def generate_script():
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"}
     }
-    models = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"]
+    models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]
     for model in models:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-            res = requests.post(url, json=payload, timeout=30)
+            res = requests.post(url, json=payload, timeout=60)
             res.raise_for_status()
             text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
             print(f"Script generated using {model}")
@@ -129,11 +169,12 @@ def build_video(script_data, audio_path, out_mp4):
 
 
 def publish_facebook_reel(video_path, caption):
-    base_url = f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/video_reels"
+    page_id, page_token = resolve_page_credentials()
+    base_url = f"https://graph.facebook.com/v21.0/{page_id}/video_reels"
 
     start_res = requests.post(base_url, data={
         "upload_phase": "start",
-        "access_token": META_ACCESS_TOKEN
+        "access_token": page_token
     }, timeout=30).json()
 
     if "video_id" not in start_res:
@@ -149,7 +190,7 @@ def publish_facebook_reel(video_path, caption):
     up_res = requests.post(
         upload_url,
         headers={
-            "Authorization": f"OAuth {META_ACCESS_TOKEN}",
+            "Authorization": f"OAuth {page_token}",
             "offset": "0",
             "file_size": str(file_size)
         },
@@ -163,7 +204,7 @@ def publish_facebook_reel(video_path, caption):
         "video_id": video_id,
         "video_state": "PUBLISHED",
         "description": caption,
-        "access_token": META_ACCESS_TOKEN
+        "access_token": page_token
     }, timeout=60).json()
     print("Publish response:", fin_res)
 
