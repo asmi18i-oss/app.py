@@ -1,670 +1,400 @@
 import os
+import re
+import sys
+import math
 import json
 import random
-import urllib.parse
+import shutil
+import asyncio
+import textwrap
+import subprocess
+from io import BytesIO
+from urllib.parse import quote
 import requests
-import streamlit as st
-import streamlit.components.v1 as components
+import edge_tts
+from PIL import Image, ImageDraw, ImageFont
 
-st.set_page_config(
-    page_title="NEXUS AI • 3D Voice & Reel Studio",
-    page_icon="🎙️",
-    layout="wide",
-    initial_sidebar_state="collapsed"
-)
+GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
+RAW_PAGE_ID = os.environ["FB_PAGE_ID"].strip()
+RAW_ACCESS_TOKEN = os.environ["META_ACCESS_TOKEN"].strip()
 
-def get_secret(key, default=""):
-    try:
-        if key in st.secrets:
-            return str(st.secrets[key]).strip()
-    except Exception:
-        pass
-    return os.environ.get(key, default).strip()
 
-# --- PREMIUM DARK 3D NEON & GOLD UI ---
-st.markdown("""
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
-  html, body, [class*="css"] { font-family: 'Inter', sans-serif; color: #F8FAFC; }
-  .stApp {
-    background: radial-gradient(circle at 12% 12%, #151F47 0%, #070A16 55%, #04050B 100%);
-  }
-  .block-container { padding-top: 1.2rem; padding-bottom: 2rem; max-width: 1220px; }
-  .studio-bar {
-    background: linear-gradient(135deg, rgba(18, 26, 56, 0.94), rgba(9, 13, 28, 0.96));
-    border: 1px solid rgba(255, 214, 0, 0.35);
-    border-radius: 18px;
-    padding: 16px 22px;
-    margin-bottom: 16px;
-    box-shadow: 0 12px 35px rgba(0, 0, 0, 0.6);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .brand-title {
-    font-size: 1.4rem;
-    font-weight: 800;
-    background: linear-gradient(90deg, #FFD600, #00E5FF, #A855F7);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    letter-spacing: 0.5px;
-  }
-  .brand-sub { color: #94A3B8; font-size: 0.82rem; margin-top: 2px; }
-  .live-pill {
-    background: rgba(16, 185, 129, 0.16);
-    border: 1px solid rgba(52, 211, 153, 0.5);
-    color: #34D399;
-    padding: 6px 14px;
-    border-radius: 999px;
-    font-size: 0.76rem;
-    font-weight: 700;
-    letter-spacing: 0.6px;
-  }
-  .msg-user {
-    background: linear-gradient(135deg, #1E293B, #0F172A);
-    border-left: 3px solid #00E5FF;
-    padding: 10px 14px;
-    border-radius: 12px;
-    margin: 7px 0;
-    font-size: 0.9rem;
-  }
-  .msg-ai {
-    background: linear-gradient(135deg, rgba(38, 29, 10, 0.9), rgba(17, 22, 40, 0.95));
-    border-left: 3px solid #FFD600;
-    padding: 11px 14px;
-    border-radius: 12px;
-    margin: 7px 0;
-    color: #FEF08A;
-    font-size: 0.91rem;
-  }
-  .stButton > button {
-    background: linear-gradient(135deg, #1E293B, #0F172A);
-    color: #F8FAFC;
-    border: 1px solid rgba(255, 214, 0, 0.38);
-    border-radius: 12px;
-    font-weight: 600;
-  }
-  .stButton > button:hover {
-    border-color: #FFD600;
-    color: #FFD600;
-    background: #1E293B;
-  }
-</style>
-""", unsafe_allow_html=True)
+def resolve_page_credentials():
+    acc_res = requests.get(
+        "https://graph.facebook.com/v21.0/me/accounts",
+        params={"access_token": RAW_ACCESS_TOKEN},
+        timeout=30
+    ).json()
 
-# --- SESSION STATE ---
-if "messages" not in st.session_state:
-    st.session_state.messages = [
+    if "data" in acc_res:
+        pages = acc_res["data"]
+        if not pages:
+            raise RuntimeError("Token mein koi Facebook Page nahi mila. Page permissions check karein.")
+        chosen = None
+        for p in pages:
+            if p.get("id") == RAW_PAGE_ID or "cockroach" in p.get("name", "").lower():
+                chosen = p
+                break
+        if not chosen:
+            chosen = pages[0]
+        print(f"Resolved Page: {chosen.get('name')} ({chosen.get('id')})")
+        return chosen["id"], chosen["access_token"]
+
+    me_res = requests.get(
+        "https://graph.facebook.com/v21.0/me",
+        params={"fields": "id,name", "access_token": RAW_ACCESS_TOKEN},
+        timeout=30
+    ).json()
+    if "id" in me_res:
+        return me_res["id"], RAW_ACCESS_TOKEN
+
+    raise RuntimeError(f"Invalid Meta Token: {me_res}")
+
+
+def get_ffmpeg():
+    path = shutil.which("ffmpeg")
+    if path:
+        return path
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "imageio-ffmpeg"], check=True)
+    import imageio_ffmpeg
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def get_audio_duration(ffmpeg_bin, audio_path):
+    res = subprocess.run([ffmpeg_bin, "-i", audio_path], capture_output=True, text=True)
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", res.stderr or "")
+    if match:
+        hrs, mins, secs = int(match.group(1)), int(match.group(2)), float(match.group(3))
+        return max(hrs * 3600 + mins * 60 + secs, 8.0)
+    return 15.0
+
+
+def generate_script():
+    themes = [
         {
-            "role": "assistant",
-            "content": "Namaste! Main aapka hands-free 3D AI Voice Assistant hoon. Seedha boliye—koi bhi sawaal poochhein ya kisi bhi topic ka naam lein, main turant 3D video bana dunga!"
+            "tag": "SHOCKING FACT",
+            "topic": "Mind-blowing, lesser-known true fact about science, space, human brain, or ancient history that shocks viewers in the first 3 seconds."
+        },
+        {
+            "tag": "HARD MOTIVATION",
+            "topic": "Goosebumps-inducing raw motivation for young people fighting struggles, poverty, and self-doubt to build their own success from zero."
+        },
+        {
+            "tag": "MINDSET & PSYCHOLOGY",
+            "topic": "Powerful human psychology and self-improvement rules about staying silent, laser focus, discipline, and mental strength."
+        },
+        {
+            "tag": "LIFE REALITY",
+            "topic": "Deep, relatable real-life truth about time, money, fake friends, and self-respect that hits straight to the heart."
         }
     ]
-if "last_spoken" not in st.session_state:
-    st.session_state.last_spoken = st.session_state.messages[0]["content"]
-if "speak_mode" not in st.session_state:
-    st.session_state.speak_mode = "orb"
-if "nonce" not in st.session_state:
-    st.session_state.nonce = 1
-if "video_project" not in st.session_state:
-    st.session_state.video_project = None
+    chosen_theme = random.choice(themes)
 
-# --- SIDEBAR ---
-with st.sidebar:
-    st.markdown("### ⚙️ Studio Control")
-    GEMINI_API_KEY = st.text_input("Gemini API Key", value=get_secret("GEMINI_API_KEY"), type="password").strip()
-    voice_lang = st.selectbox("Voice Language", ["hi-IN", "en-IN"], index=0)
-    bgm_enabled = st.toggle("Studio Background Beat", value=True)
-    if st.button("🔄 Reset Studio", use_container_width=True):
-        st.session_state.messages = [st.session_state.messages[0]]
-        st.session_state.video_project = None
-        st.session_state.speak_mode = "orb"
-        st.session_state.last_spoken = st.session_state.messages[0]["content"]
-        st.session_state.nonce += 1
-        st.rerun()
-
-# --- GEMINI API ---
-def ask_gemini(prompt):
-    if not GEMINI_API_KEY:
-        return None
+    prompt = (
+        f"Create a high-retention 16-second viral Facebook Reel script in Roman Hinglish (NO Devanagari script) "
+        f"for the page 'Cockroach Janta Party JH01'. Theme: {chosen_theme['topic']} "
+        "STRICT RULE: Do NOT include any politics, elections, politicians, or government topics. "
+        "Keep sentences crisp, dramatic, and emotional so viewers watch till the end. "
+        "Return ONLY valid JSON with keys: "
+        "'category' (short 2-3 word uppercase badge like 'SHOCKING FACT', 'HARD MOTIVATION', or 'LIFE REALITY'), "
+        "'hook' (explosive 4-6 word opening hook), "
+        "'lines' (list of 4 punchy lines, max 9 words each), "
+        "'visuals' (list of 5 cinematic 3D dark-gold/crimson dramatic scene prompts in English with NO text in image, matching hook + 4 lines), and "
+        "'caption' (engaging Hinglish caption with 5 viral hashtags)."
+    )
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"}
     }
-    for model in ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]:
+    models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]
+    for model in models:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-            r = requests.post(url, json=payload, timeout=40)
-            r.raise_for_status()
-            return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
-        except Exception:
-            continue
-    return None
+            res = requests.post(url, json=payload, timeout=60)
+            res.raise_for_status()
+            text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
+            data = json.loads(text)
+            if "hook" in data and isinstance(data.get("lines"), list) and len(data["lines"]) >= 3:
+                data.setdefault("category", chosen_theme["tag"])
+                print(f"Script generated ({data['category']}) using {model}")
+                return data
+        except Exception as e:
+            print(f"Model {model} skipped:", e)
 
-def make_video_script(topic):
-    t = topic.strip() or "Success & Hard Motivation"
-    prompt = (
-        f"Create a high-retention 16-second viral vertical Reel script in Roman Hinglish (NO Devanagari) on topic: '{t}'. "
-        "Keep it non-political, emotional, and sharp. Return ONLY valid JSON with keys: "
-        "'category' (2-3 uppercase words like 'VIRAL FACT' or 'HARD MOTIVATION'), "
-        "'title' (clean 3-5 word title), "
-        "'hook' (explosive 4-6 word hook), "
-        "'lines' (list of 4 punchy lines, max 9 words each), "
-        "'visuals' (list of 5 cinematic 3D dark-gold/cyan English scene descriptions with NO text in image), "
-        "'caption' (engaging Hinglish caption with 5 viral hashtags)."
-    )
-    res = ask_gemini(prompt)
-    if res and "hook" in res and isinstance(res.get("lines"), list) and len(res["lines"]) >= 3:
-        res.setdefault("category", "AI REEL STUDIO")
-        res.setdefault("title", t.title()[:32])
-        return res
-
-    short_t = t.title()[:32]
     return {
-        "category": "VOICE TOPIC REEL",
-        "title": short_t,
-        "hook": f"{short_t}: Asli Sach!",
+        "category": "HARD MOTIVATION",
+        "hook": "Gareebi Kismat Nahi, Challenge Hai!",
         "lines": [
-            f"Aaj hum baat karenge {t} ke sabse bade raaz par.",
-            "Zyadatar log is baat ko nazarandaaz kar dete hain.",
-            "Lekin jo isse samajh leta hai, uski life badal jaati hai.",
-            "Aise hi smart videos ke liye jude rahein!"
+            "Jab jeb khali hoti hai tabhi asli dimaag chalta hai.",
+            "Log tumhari mehnat nahi, sirf tumhara result dekhenge.",
+            "Bahane banana chhodo aur khamoshi se apna kaam karo.",
+            "Jhukna mana hai! Follow Cockroach Janta Party JH01!"
         ],
         "visuals": [
-            f"Ultra detailed 3D dark gold cinematic art representing {t}, glowing rim lights, no text",
-            "Futuristic glowing golden neural orb floating in dark space, 3D Unreal Engine render, no text",
-            "Silhouette of a focused achiever looking at golden sunrise over city skyline, 3D art, no text",
-            "Glowing golden chess king standing tall in dark dramatic spotlight, 3D macro render, no text",
-            "Abstract dark gold and cyan energy waves with rising sparks, 3D cinema background, no text"
+            "Lone young Indian man standing on a rooftop overlooking glowing city lights at night, dramatic cinematic 3D lighting",
+            "Close up of glowing golden chess king standing tall while dark pieces fall, dramatic moody 3D render",
+            "Person climbing steep dark mountain stairs toward a bright golden sunrise beam, epic 3D concept art",
+            "Futuristic glowing city skyline at night with neon gold and cyan lights, 3D cinematic render",
+            "Glowing phoenix rising from dark embers with golden sparks, ultra detailed 3D dark background"
         ],
-        "caption": f"{short_t} — Yeh video end tak zaroor dekhein! 🔥✨ #ViralReels #Mindset #Facts #Motivation #India"
+        "caption": "Aag lagani hai toh khud jalna padega! 💪🔥 #Motivation #Success #Hustle #Mindset #Reels"
     }
 
-def handle_input(text):
-    q = text.strip()
-    if not q:
-        return
-    prompt = (
-        "You are NEXUS AI, an executive-grade 3D Voice Assistant for India. "
-        "Analyze the user's message. If the user asks to create, make, generate, or put a video or reel on any topic, "
-        "set intent='video' and extract the clean 'topic'. Otherwise set intent='chat'. "
-        "Reply in natural Roman Hinglish (NO Devanagari) in max 2 short sentences so it sounds crisp aloud. "
-        f"Return ONLY JSON: {{\"intent\": \"video\" or \"chat\", \"topic\": \"...\", \"reply\": \"...\"}}.\nUser: {q}"
+
+async def make_voiceover(full_text, out_mp3):
+    communicate = edge_tts.Communicate(full_text, voice="hi-IN-MadhurNeural", rate="+5%", pitch="-2Hz")
+    await communicate.save(out_mp3)
+
+
+def get_font(size):
+    for fp in [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+    ]:
+        if os.path.exists(fp):
+            return ImageFont.truetype(fp, size)
+    return ImageFont.load_default()
+
+
+def draw_cinematic_fallback(idx):
+    palettes = [
+        ((14, 16, 32), (55, 18, 38), (255, 200, 0)),
+        ((10, 22, 42), (16, 68, 92), (0, 229, 255)),
+        ((28, 12, 18), (92, 22, 32), (255, 82, 82)),
+        ((16, 24, 20), (24, 76, 54), (105, 240, 174)),
+        ((24, 18, 10), (88, 52, 16), (255, 180, 0)),
+    ]
+    c1, c2, accent = palettes[idx % len(palettes)]
+    img = Image.new("RGB", (1080, 1920), c1)
+    draw = ImageDraw.Draw(img)
+
+    for y in range(0, 1920, 4):
+        ratio = y / 1920.0
+        r = int(c1[0] * (1 - ratio) + c2[0] * ratio)
+        g = int(c1[1] * (1 - ratio) + c2[1] * ratio)
+        b = int(c1[2] * (1 - ratio) + c2[2] * ratio)
+        draw.rectangle([0, y, 1080, y + 4], fill=(r, g, b))
+
+    cx, cy = 540, 680
+    for angle_deg in range(0, 360, 18):
+        a1 = math.radians(angle_deg)
+        a2 = math.radians(angle_deg + 8)
+        p1 = (cx + 1300 * math.cos(a1), cy + 1300 * math.sin(a1))
+        p2 = (cx + 1300 * math.cos(a2), cy + 1300 * math.sin(a2))
+        draw.polygon([(cx, cy), p1, p2], fill=(min(c2[0] + 18, 255), min(c2[1] + 18, 255), min(c2[2] + 18, 255)))
+
+    for rad in [180, 290, 410]:
+        draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=accent, width=4)
+    for gx in range(0, 1080, 120):
+        draw.line([(gx, 0), (gx, 1920)], fill=(255, 255, 255), width=1)
+
+    return img
+
+
+def fetch_scene_image(prompt_text, idx):
+    try:
+        clean_prompt = (
+            f"{prompt_text}, ultra detailed 3d render, dark moody dramatic lighting, "
+            "gold and crimson rim light, photorealistic cinema still, no text, no watermark"
+        )
+        seed = random.randint(1000, 999999)
+        url = f"https://image.pollinations.ai/prompt/{quote(clean_prompt)}?width=720&height=1280&model=flux&nologo=true&seed={seed}"
+        resp = requests.get(url, timeout=18)
+        if resp.status_code == 200 and len(resp.content) > 6000:
+            im = Image.open(BytesIO(resp.content)).convert("RGB")
+            return im.resize((1080, 1920), Image.Resampling.LANCZOS)
+    except Exception as e:
+        print(f"Scene {idx} image fallback used:", e)
+    return draw_cinematic_fallback(idx)
+
+
+def compose_slide(base_img, line_text, category_tag, idx, total_slides):
+    img = base_img.copy().convert("RGBA")
+    overlay = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    draw_ov = ImageDraw.Draw(overlay)
+
+    for y in range(0, 450):
+        alpha = int(225 * (1 - y / 450))
+        draw_ov.rectangle([0, y, 1080, y + 1], fill=(8, 10, 18, alpha))
+    for y in range(980, 1920):
+        alpha = int(245 * ((y - 980) / 940))
+        draw_ov.rectangle([0, y, 1080, y + 1], fill=(6, 8, 16, alpha))
+
+    img = Image.alpha_composite(img, overlay).convert("RGB")
+    draw = ImageDraw.Draw(img)
+
+    bar_margin = 48
+    gap = 14
+    total_w = 1080 - 2 * bar_margin - gap * (total_slides - 1)
+    seg_w = total_w / total_slides
+    for s in range(total_slides):
+        x1 = bar_margin + s * (seg_w + gap)
+        x2 = x1 + seg_w
+        fill_col = (255, 214, 0) if s <= idx else (90, 95, 115)
+        draw.rounded_rectangle([x1, 72, x2, 84], radius=6, fill=fill_col)
+
+    badge_font = get_font(30)
+    brand_font = get_font(34)
+    tag_clean = str(category_tag).upper()[:24]
+    tag_bbox = draw.textbbox((0, 0), tag_clean, font=badge_font)
+    pill_w = (tag_bbox[2] - tag_bbox[0]) + 56
+    draw.rounded_rectangle([50, 115, 50 + pill_w, 178], radius=18, fill=(215, 24, 58))
+    draw.text((78, 130), tag_clean, fill=(255, 255, 255), font=badge_font)
+    draw.text((52, 196), "COCKROACH JANTA PARTY • JH01", fill=(255, 214, 0), font=brand_font)
+
+    sub_font = get_font(64)
+    wrapped_lines = textwrap.wrap(line_text, width=20)
+    line_heights = []
+    max_w = 0
+    for wl in wrapped_lines:
+        bb = draw.textbbox((0, 0), wl, font=sub_font)
+        max_w = max(max_w, bb[2] - bb[0])
+        line_heights.append(bb[3] - bb[1])
+
+    spacing = 24
+    total_th = sum(line_heights) + spacing * max(0, len(wrapped_lines) - 1)
+    center_y = 1260
+
+    box_pad_x, box_pad_y = 50, 40
+    bx1 = max(46, (1080 - max_w) / 2 - box_pad_x)
+    bx2 = min(1034, (1080 + max_w) / 2 + box_pad_x)
+    by1 = center_y - total_th / 2 - box_pad_y
+    by2 = center_y + total_th / 2 + box_pad_y
+
+    draw.rounded_rectangle([bx1, by1, bx2, by2], radius=32, fill=(12, 14, 26), outline=(255, 214, 0), width=5)
+
+    curr_y = center_y - total_th / 2
+    for l_idx, wl in enumerate(wrapped_lines):
+        bb = draw.textbbox((0, 0), wl, font=sub_font)
+        lw = bb[2] - bb[0]
+        lx = (1080 - lw) / 2
+        text_color = (255, 214, 0) if l_idx == 0 else (255, 255, 255)
+        draw.text((lx + 4, curr_y + 4), wl, fill=(0, 0, 0), font=sub_font)
+        draw.text((lx, curr_y), wl, fill=text_color, font=sub_font)
+        curr_y += line_heights[l_idx] + spacing
+
+    ticker_font = get_font(28)
+    draw.rectangle([0, 1705, 1080, 1775], fill=(255, 200, 0))
+    draw.text(
+        (52, 1723),
+        f"JH01 SPECIAL  •  WATCH TILL END  •  PART {idx + 1}/{total_slides}",
+        fill=(12, 14, 20),
+        font=ticker_font
     )
-    res = ask_gemini(prompt)
-    if res and "reply" in res:
-        intent = res.get("intent", "chat")
-        topic = res.get("topic", "").strip()
-        reply = res["reply"]
-    else:
-        low = q.lower()
-        if any(w in low for w in ["video", "reel", "banao", "bana", "dal", "daal", "create", "make"]):
-            intent = "video"
-            cleaned = q
-            for w in ["make a video on", "create a video on", "video banao", "video bana do", "video dal do", "video daal do", "par", "pe", "topic"]:
-                cleaned = cleaned.replace(w, " ")
-            topic = " ".join(cleaned.split()).strip() or "Mindset & Success"
-            reply = f"Bilkul! '{topic}' par aapka 3D animated video taiyar hai aur play ho raha hai."
+    return img
+
+
+def build_animated_video(script_data, audio_path, out_mp4):
+    ffmpeg_bin = get_ffmpeg()
+    total_dur = get_audio_duration(ffmpeg_bin, audio_path)
+
+    slides = [script_data["hook"]] + script_data["lines"]
+    visuals = script_data.get("visuals", [])
+    category_tag = script_data.get("category", "SHOCKING FACT")
+    os.makedirs("frames", exist_ok=True)
+    os.makedirs("clips", exist_ok=True)
+
+    slide_dur = total_dur / len(slides)
+    clip_list = []
+
+    for idx, line in enumerate(slides):
+        vis_prompt = visuals[idx] if idx < len(visuals) else "Dramatic dark gold cinematic cosmic light beams 3D render"
+        bg_img = fetch_scene_image(vis_prompt, idx)
+        final_slide = compose_slide(bg_img, line, category_tag, idx, len(slides))
+        slide_png = f"frames/slide_{idx}.png"
+        final_slide.save(slide_png)
+
+        clip_mp4 = f"clips/clip_{idx}.mp4"
+        num_frames = max(int(slide_dur * 25) + 5, 30)
+        mode = idx % 3
+        if mode == 0:
+            zp = f"zoompan=z='min(zoom+0.0022,1.18)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={num_frames}:s=1080x1920:fps=25"
+        elif mode == 1:
+            zp = f"zoompan=z='if(lte(zoom,1.0),1.18,max(1.001,zoom-0.0022))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={num_frames}:s=1080x1920:fps=25"
         else:
-            intent, topic = "chat", ""
-            reply = "Main sun raha hoon! Kisi bhi topic ka naam bolein aur main us par turant video bana dunga."
+            zp = f"zoompan=z='1.12':x='min(iw-(iw/zoom),x+1.6)':y='ih/2-(ih/zoom/2)':d={num_frames}:s=1080x1920:fps=25"
 
-    st.session_state.messages.append({"role": "user", "content": q})
-    st.session_state.messages.append({"role": "assistant", "content": reply})
-    st.session_state.last_spoken = reply
-    st.session_state.nonce += 1
+        fade_out_st = max(slide_dur - 0.25, 0.1)
+        subprocess.run([
+            ffmpeg_bin, "-y", "-i", slide_png,
+            "-vf", f"{zp},fade=t=in:st=0:d=0.25,fade=t=out:st={fade_out_st:.2f}:d=0.25,format=yuv420p",
+            "-t", f"{slide_dur:.2f}", "-c:v", "libx264", "-r", "25", clip_mp4
+        ], check=True)
+        clip_list.append(f"file '{clip_mp4}'")
 
-    if intent == "video":
-        st.session_state.speak_mode = "video"
-        st.session_state.video_project = make_video_script(topic or q)
-    else:
-        st.session_state.speak_mode = "orb"
+    with open("clips.txt", "w") as f:
+        f.write("\n".join(clip_list))
 
-# --- HEADER ---
-st.markdown("""
-<div class="studio-bar">
-  <div>
-    <div class="brand-title">NEXUS AI • 3D VOICE & REEL STUDIO</div>
-    <div class="brand-sub">Hands-Free 3D Voice Core • Instant Topic-to-Video Generator • Script Studio</div>
-  </div>
-  <div class="live-pill">● AUTO-VOICE ACTIVE • ZERO ERRORS</div>
-</div>
-""", unsafe_allow_html=True)
+    bgm_wav = "bgm.wav"
+    beat_expr = (
+        "0.08*sin(2*PI*65*t) + "
+        "0.06*sin(2*PI*130*t)*lt(mod(t,0.75),0.18) + "
+        "0.04*sin(2*PI*195*t)*lt(mod(t+0.375,0.75),0.12)"
+    )
+    subprocess.run([
+        ffmpeg_bin, "-y", "-f", "lavfi",
+        "-i", f"aevalsrc='{beat_expr}':s=44100:d={total_dur + 1:.2f}",
+        bgm_wav
+    ], check=True)
 
-tab_studio, tab_editor = st.tabs(["🎙️ 3D Voice & Reel Studio", "📝 Script & Hashtag Editor"])
+    subprocess.run([
+        ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", "clips.txt",
+        "-i", audio_path, "-i", bgm_wav,
+        "-filter_complex", "[1:a]volume=1.40[v];[2:a]volume=0.25[b];[v][b]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+        "-map", "0:v", "-map", "[aout]",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-shortest", out_mp4
+    ], check=True)
 
-with tab_studio:
-    c_left, c_right = st.columns([1.02, 1.12], gap="large")
 
-    with c_left:
-        spoken_js = json.dumps(st.session_state.last_spoken if st.session_state.speak_mode == "orb" else "")
-        mode_js = json.dumps(st.session_state.speak_mode)
-        lang_js = json.dumps(voice_lang)
+def publish_facebook_reel(video_path, caption):
+    page_id, page_token = resolve_page_credentials()
+    base_url = f"https://graph.facebook.com/v21.0/{page_id}/video_reels"
 
-        # 3D HOLOGRAPHIC GYRO-ORB + HANDS-FREE SPEECH RECOGNITION
-        components.html(f"""
-        <!DOCTYPE html>
-        <html>
-        <head>
-        <style>
-          body {{
-            margin: 0;
-            background: radial-gradient(circle at center, #16214A 0%, #080C1C 78%);
-            border: 1px solid rgba(255, 214, 0, 0.35);
-            border-radius: 18px;
-            height: 280px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            color: #fff;
-            font-family: 'Inter', system-ui, sans-serif;
-            overflow: hidden;
-          }}
-          .gyro {{
-            position: relative;
-            width: 148px;
-            height: 148px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-          }}
-          .ring {{
-            position: absolute;
-            border-radius: 50%;
-            border: 2.5px solid transparent;
-          }}
-          .r1 {{
-            width: 146px; height: 146px;
-            border-top-color: #FFD600; border-right-color: rgba(255,214,0,0.35);
-            animation: spin 6s linear infinite;
-          }}
-          .r2 {{
-            width: 120px; height: 120px;
-            border-left-color: #00E5FF; border-bottom-color: rgba(0,229,255,0.35);
-            animation: spinRev 4.5s linear infinite;
-          }}
-          .r3 {{
-            width: 98px; height: 98px;
-            border-top-color: #A855F7;
-            animation: spin 3s linear infinite;
-          }}
-          .core {{
-            width: 76px; height: 76px;
-            border-radius: 50%;
-            background: radial-gradient(circle at 30% 30%, #00E5FF, #1D4ED8 60%, #090D1E);
-            box-shadow: 0 0 32px rgba(0, 229, 255, 0.8), inset 0 0 14px rgba(255,214,0,0.6);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 3px;
-            transition: all 0.25s ease;
-          }}
-          .listening .core {{
-            background: radial-gradient(circle at 30% 30%, #34D399, #059669 60%, #064E3B);
-            box-shadow: 0 0 40px rgba(52, 211, 153, 0.88);
-          }}
-          .speaking .core {{
-            background: radial-gradient(circle at 30% 30%, #FFD600, #F59E0B 55%, #7C2D12);
-            box-shadow: 0 0 48px rgba(255, 214, 0, 0.95);
-            transform: scale(1.08);
-          }}
-          .bar {{ width: 3.5px; height: 8px; background: #fff; border-radius: 4px; }}
-          .listening .bar, .speaking .bar {{ animation: eq 0.4s ease-in-out infinite alternate; }}
-          .bar:nth-child(2) {{ animation-delay: 0.1s; }}
-          .bar:nth-child(3) {{ animation-delay: 0.2s; }}
-          .bar:nth-child(4) {{ animation-delay: 0.12s; }}
-          @keyframes spin {{ 100% {{ transform: rotate(360deg); }} }}
-          @keyframes spinRev {{ 100% {{ transform: rotate(-360deg); }} }}
-          @keyframes eq {{ 0% {{ height: 6px; }} 100% {{ height: 24px; }} }}
-          .lbl {{ margin-top: 12px; font-weight: 800; color: #FFD600; letter-spacing: 1.2px; font-size: 13px; }}
-          .st {{
-            margin-top: 6px; font-size: 11.5px; color: #34D399;
-            background: rgba(255,255,255,0.06); padding: 4px 12px; border-radius: 999px;
-          }}
-          .cap {{ margin-top: 6px; font-size: 11px; color: #CBD5E1; max-width: 90%; text-align: center; min-height: 15px; }}
-        </style>
-        </head>
-        <body>
-          <div class="gyro" id="gyro">
-            <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
-            <div class="core">
-              <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
-            </div>
-          </div>
-          <div class="lbl">NEXUS 3D HOLOGRAPHIC CORE</div>
-          <div class="st" id="st">Starting auto-voice...</div>
-          <div class="cap" id="cap"></div>
+    start_res = requests.post(base_url, data={
+        "upload_phase": "start",
+        "access_token": page_token
+    }, timeout=30).json()
 
-          <script>
-            const txt = {spoken_js}, mode = {mode_js}, lang = {lang_js}, nonce = {st.session_state.nonce};
-            const gyro = document.getElementById('gyro'), stEl = document.getElementById('st'), capEl = document.getElementById('cap');
-            let busy = false, sent = false;
+    if "video_id" not in start_res:
+        raise RuntimeError(f"Start upload failed: {start_res}")
 
-            function dispatch(val) {{
-              if (!val || sent) return;
-              sent = true;
-              capEl.innerText = 'Heard: "' + val + '"';
-              stEl.innerText = 'Generating response...';
-              try {{
-                const doc = window.parent.document;
-                const box = doc.querySelector('textarea[data-testid="stChatInputTextArea"]');
-                if (box) {{
-                  Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(box, val);
-                  box.dispatchEvent(new Event('input', {{ bubbles: true }}));
-                  setTimeout(() => {{
-                    const btn = doc.querySelector('button[data-testid="stChatInputSubmitButton"]');
-                    if (btn) btn.click();
-                  }}, 120);
-                }}
-              }} catch(e) {{}}
-            }}
+    video_id = start_res["video_id"]
+    upload_url = start_res["upload_url"]
 
-            function listen() {{
-              if (busy || sent) return;
-              const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-              if (!SR) {{ stEl.innerText = 'Type topic below'; return; }}
-              const rec = new SR();
-              rec.lang = lang;
-              rec.interimResults = true;
-              rec.onstart = () => {{
-                gyro.classList.remove('speaking');
-                gyro.classList.add('listening');
-                stEl.innerText = '🎙️ Listening automatically... Speak any topic';
-              }};
-              rec.onresult = (e) => {{
-                let fin = '', inter = '';
-                for (let i = e.resultIndex; i < e.results.length; i++) {{
-                  if (e.results[i].isFinal) fin += e.results[i][0].transcript;
-                  else inter += e.results[i][0].transcript;
-                }}
-                if (inter) capEl.innerText = inter + '...';
-                if (fin.trim()) {{ try {{ rec.stop(); }} catch(x) {{}} dispatch(fin.trim()); }}
-              }};
-              rec.onend = () => {{
-                gyro.classList.remove('listening');
-                if (!busy && !sent) setTimeout(listen, 450);
-              }};
-              try {{ rec.start(); }} catch(e) {{ setTimeout(listen, 1000); }}
-            }}
+    file_size = os.path.getsize(video_path)
+    with open(video_path, "rb") as vf:
+        video_bytes = vf.read()
 
-            function speak() {{
-              if (mode === 'video') {{
-                stEl.innerText = '🎬 Playing 9:16 Reel with voiceover...';
-                setTimeout(listen, 15500);
-                return;
-              }}
-              if (!txt || !('speechSynthesis' in window)) {{ listen(); return; }}
-              window.speechSynthesis.cancel();
-              const u = new SpeechSynthesisUtterance(txt);
-              u.lang = lang;
-              u.onstart = () => {{
-                busy = true;
-                gyro.classList.remove('listening');
-                gyro.classList.add('speaking');
-                stEl.innerText = '🔊 NEXUS AI Speaking...';
-              }};
-              u.onend = () => {{
-                busy = false;
-                gyro.classList.remove('speaking');
-                setTimeout(listen, 350);
-              }};
-              u.onerror = () => {{ busy = false; gyro.classList.remove('speaking'); listen(); }};
-              window.speechSynthesis.speak(u);
-            }}
+    up_res = requests.post(
+        upload_url,
+        headers={
+            "Authorization": f"OAuth {page_token}",
+            "offset": "0",
+            "file_size": str(file_size)
+        },
+        data=video_bytes,
+        timeout=120
+    ).json()
+    print("Upload response:", up_res)
 
-            window.addEventListener('load', () => setTimeout(speak, 250));
-            window.parent.document.addEventListener('click', () => {{ if (!busy && !sent) listen(); }}, {{ once: true }});
-          </script>
-        </body>
-        </html>
-        """, height=290)
+    fin_res = requests.post(base_url, data={
+        "upload_phase": "finish",
+        "video_id": video_id,
+        "video_state": "PUBLISHED",
+        "description": caption,
+        "access_token": page_token
+    }, timeout=60).json()
+    print("Publish response:", fin_res)
 
-        st.markdown("**⚡ One-Tap Viral Topics:**")
-        b1, b2 = st.columns(2)
-        with b1:
-            if st.button("🔥 Hard Motivation Reel", use_container_width=True):
-                handle_input("Make a video on Hard Motivation & Discipline")
-                st.rerun()
-            if st.button("🧠 Dark Psychology Facts", use_container_width=True):
-                handle_input("Make a video on Human Psychology Secrets")
-                st.rerun()
-        with b2:
-            if st.button("🚀 Space & Universe Facts", use_container_width=True):
-                handle_input("Make a video on Mind-Blowing Space Facts")
-                st.rerun()
-            if st.button("💎 Life Reality & Focus", use_container_width=True):
-                handle_input("Make a video on Life Reality & Self Respect")
-                st.rerun()
+    if not fin_res.get("success") and "id" not in fin_res:
+        raise RuntimeError(f"Publish failed: {fin_res}")
 
-        for m in st.session_state.messages[-4:]:
-            cls = "msg-user" if m["role"] == "user" else "msg-ai"
-            who = "🗣️ You" if m["role"] == "user" else "🤖 NEXUS AI"
-            st.markdown(f'<div class="{cls}"><b>{who}:</b> {m["content"]}</div>', unsafe_allow_html=True)
 
-        typed = st.chat_input("Speak hands-free or type any topic/question...")
-        if typed:
-            handle_input(typed)
-            st.rerun()
-
-    # --- RIGHT COLUMN: AUTO-PLAYING 9:16 REEL CANVAS ---
-    with c_right:
-        proj = st.session_state.video_project
-        if not proj:
-            st.markdown("""
-            <div style="background:rgba(15,20,38,0.82);border:1px dashed rgba(255,214,0,0.42);border-radius:18px;padding:56px 24px;text-align:center;">
-              <div style="font-size:2.6rem;">🎬</div>
-              <div style="font-size:1.15rem;font-weight:800;color:#FFD600;margin-top:8px;">Automatic 9:16 Reel Studio</div>
-              <div style="color:#94A3B8;font-size:0.88rem;margin-top:8px;line-height:1.55;">
-                Bina button dabaye seedha kisi bhi topic ka naam bolein — jaise:<br>
-                <b>"Success mindset par video banao"</b> ya <b>"Ocean mysteries par video bana do"</b>.<br>
-                Video ban kar apne aap full voiceover, zoom animation, aur progress bar ke saath play hoga!
-              </div>
-            </div>
-            """, unsafe_allow_html=True)
-        else:
-            st.markdown(f"### 🎥 Live Reel: `{proj.get('title', 'AI Video')}`")
-            slides = [proj["hook"]] + proj["lines"]
-            visuals = proj.get("visuals", [])
-            urls = [
-                f"https://image.pollinations.ai/prompt/{urllib.parse.quote((visuals[i] if i < len(visuals) else proj['title']) + ', 3d dark gold cinematic render, no text')}?width=540&height=960&nologo=true&seed={random.randint(1,99999)}"
-                for i in range(len(slides))
-            ]
-            payload_js = json.dumps({
-                "cat": proj.get("category", "AI REEL"),
-                "slides": slides,
-                "urls": urls,
-                "lang": voice_lang,
-                "bgm": bgm_enabled,
-                "nonce": st.session_state.nonce
-            })
-            components.html(f"""
-            <!DOCTYPE html>
-            <html>
-            <head>
-            <style>
-              body {{
-                margin: 0;
-                background: #080B16;
-                border: 1px solid rgba(255, 214, 0, 0.35);
-                border-radius: 18px;
-                padding: 12px;
-                text-align: center;
-                font-family: 'Inter', system-ui, sans-serif;
-                color: #fff;
-              }}
-              canvas {{
-                width: 276px; height: 490px;
-                border-radius: 16px;
-                border: 2px solid #FFD600;
-                box-shadow: 0 12px 35px rgba(0,0,0,0.8);
-              }}
-              .dl-btn {{
-                margin-top: 10px;
-                background: linear-gradient(135deg, #FFD600, #F59E0B);
-                color: #090D16;
-                border: none;
-                padding: 9px 18px;
-                border-radius: 10px;
-                font-weight: 800;
-                font-size: 12px;
-                cursor: pointer;
-              }}
-              #vst {{ font-size: 11px; color: #34D399; margin-top: 7px; }}
-            </style>
-            </head>
-            <body>
-              <canvas id="cv" width="540" height="960"></canvas><br>
-              <button class="dl-btn" onclick="dl()">⬇️ Export HD Reel (.webm)</button>
-              <div id="vst">Auto-playing 9:16 Reel with AI voiceover...</div>
-
-              <script>
-                const D = {payload_js}, cv = document.getElementById('cv'), ctx = cv.getContext('2d'), imgs = [];
-                let idx = 0, t0 = performance.now(), MS = 3200;
-
-                D.urls.forEach((u, i) => {{
-                  const im = new Image();
-                  im.crossOrigin = "anonymous";
-                  im.onload = () => imgs[i] = im;
-                  im.src = u;
-                }});
-
-                function wrap(t, mw) {{
-                  let w = t.split(' '), out = [], c = '';
-                  for (let x of w) {{
-                    let n = c ? c + ' ' + x : x;
-                    if (ctx.measureText(n).width > mw && c) {{ out.push(c); c = x; }}
-                    else c = n;
-                  }}
-                  if (c) out.push(c);
-                  return out;
-                }}
-
-                function draw(now) {{
-                  if (now - t0 > MS) {{ idx = (idx + 1) % D.slides.length; t0 = now; }}
-                  let p = Math.min((now - t0) / MS, 1);
-                  const im = imgs[idx];
-                  if (im && im.complete && im.naturalWidth > 0) {{
-                    let s = 1 + p * 0.13;
-                    ctx.drawImage(im, (540 - 540*s)/2, (960 - 960*s)/2, 540*s, 960*s);
-                  }} else {{
-                    const g = ctx.createLinearGradient(0, 0, 540, 960);
-                    g.addColorStop(0, '#0F172A'); g.addColorStop(1, '#311042');
-                    ctx.fillStyle = g; ctx.fillRect(0, 0, 540, 960);
-                    ctx.strokeStyle = 'rgba(255,214,0,0.25)'; ctx.lineWidth = 3;
-                    ctx.beginPath(); ctx.arc(270, 350, 95 + p * 40, 0, Math.PI * 2); ctx.stroke();
-                  }}
-
-                  // Cinematic gradient vignette
-                  const ov = ctx.createLinearGradient(0, 0, 0, 960);
-                  ov.addColorStop(0, 'rgba(6,8,18,0.82)');
-                  ov.addColorStop(0.45, 'rgba(6,8,18,0.18)');
-                  ov.addColorStop(1, 'rgba(6,8,18,0.92)');
-                  ctx.fillStyle = ov; ctx.fillRect(0, 0, 540, 960);
-
-                  // Segmented story progress bar
-                  const tot = D.slides.length, gap = 8, bw = (492 - gap * (tot - 1)) / tot;
-                  for (let s = 0; s < tot; s++) {{
-                    const bx = 24 + s * (bw + gap);
-                    ctx.fillStyle = s < idx ? '#FFD600' : 'rgba(255,255,255,0.25)';
-                    ctx.fillRect(bx, 24, bw, 5);
-                    if (s === idx) {{ ctx.fillStyle = '#FFD600'; ctx.fillRect(bx, 24, bw * p, 5); }}
-                  }}
-
-                  // Category pill & studio branding
-                  ctx.fillStyle = '#DC2626'; ctx.fillRect(24, 46, 195, 30);
-                  ctx.fillStyle = '#FFF'; ctx.font = 'bold 14px Inter, sans-serif';
-                  ctx.fillText(D.cat.toUpperCase().slice(0, 19), 34, 66);
-                  ctx.fillStyle = '#FFD600'; ctx.font = 'bold 14px Inter, sans-serif';
-                  ctx.fillText('NEXUS AI • STUDIO REEL', 24, 96);
-
-                  // Glass caption card
-                  ctx.font = 'bold 28px Inter, sans-serif';
-                  const lns = wrap(D.slides[idx], 430), bh = lns.length * 38 + 42, by = 640 - bh / 2;
-                  ctx.fillStyle = 'rgba(10,13,26,0.88)'; ctx.strokeStyle = '#FFD600'; ctx.lineWidth = 2.5;
-                  ctx.fillRect(26, by, 488, bh); ctx.strokeRect(26, by, 488, bh);
-                  lns.forEach((l, k) => {{
-                    ctx.fillStyle = k === 0 ? '#FFD600' : '#FFF';
-                    ctx.fillText(l, (540 - ctx.measureText(l).width) / 2, by + 37 + k * 38);
-                  }});
-
-                  // Bottom ticker
-                  ctx.fillStyle = '#FFD600'; ctx.fillRect(0, 892, 540, 34);
-                  ctx.fillStyle = '#090D16'; ctx.font = 'bold 13px Inter, sans-serif';
-                  ctx.fillText(`AUTO VOICE REEL  •  SCENE ${{idx + 1}}/${{tot}}`, 24, 914);
-
-                  requestAnimationFrame(draw);
-                }}
-
-                function playBeatAndVoice() {{
-                  if (D.bgm && (window.AudioContext || window.webkitAudioContext)) {{
-                    try {{
-                      const AC = window.AudioContext || window.webkitAudioContext;
-                      const ac = new AC();
-                      const osc = ac.createOscillator();
-                      const gain = ac.createGain();
-                      osc.type = 'triangle';
-                      osc.frequency.setValueAtTime(95, ac.currentTime);
-                      gain.gain.setValueAtTime(0.03, ac.currentTime);
-                      osc.connect(gain); gain.connect(ac.destination);
-                      osc.start();
-                      setTimeout(() => {{ try {{ osc.stop(); ac.close(); }} catch(e) {{}} }}, D.slides.length * MS);
-                    }} catch(e) {{}}
-                  }}
-                  if ('speechSynthesis' in window) {{
-                    window.speechSynthesis.cancel();
-                    const u = new SpeechSynthesisUtterance(D.slides.join('. '));
-                    u.lang = D.lang;
-                    u.rate = 1.02;
-                    u.onend = () => {{ document.getElementById('vst').innerText = 'Reel finished — speak next topic anytime!'; }};
-                    window.speechSynthesis.speak(u);
-                  }}
-                }}
-
-                function dl() {{
-                  document.getElementById('vst').innerText = 'Recording 16s HD video... please wait...';
-                  idx = 0; t0 = performance.now();
-                  const rec = new MediaRecorder(cv.captureStream(25), {{ mimeType: 'video/webm' }}), ch = [];
-                  rec.ondataavailable = e => {{ if (e.data.size) ch.push(e.data); }};
-                  rec.onstop = () => {{
-                    const a = document.createElement('a');
-                    a.href = URL.createObjectURL(new Blob(ch, {{ type: 'video/webm' }}));
-                    a.download = 'nexus_studio_reel.webm';
-                    a.click();
-                    document.getElementById('vst').innerText = 'Downloaded (nexus_studio_reel.webm)!';
-                  }};
-                  rec.start();
-                  setTimeout(() => rec.stop(), D.slides.length * MS);
-                }}
-
-                window.addEventListener('load', () => setTimeout(playBeatAndVoice, 250));
-                requestAnimationFrame(draw);
-              </script>
-            </body>
-            </html>
-            """, height=580)
-            st.caption(proj.get("caption", ""))
-
-# --- TAB 2: SCRIPT & HASHTAG PRO EDITOR ---
-with tab_editor:
-    proj = st.session_state.video_project
-    if not proj:
-        st.info("Pehle Voice Studio tab mein kisi bhi topic par video banayein—phir aap yahan uski har line aur caption edit karke re-render kar sakte hain!")
-    else:
-        st.subheader("✏️ Customize Script & Re-Render Video")
-        ed_title = st.text_input("Reel Title", value=proj.get("title", ""))
-        ed_hook = st.text_input("Opening Hook (Scene 1)", value=proj.get("hook", ""))
-        ed_lines = []
-        for i, ln in enumerate(proj.get("lines", [])):
-            ed_lines.append(st.text_input(f"Scene {i + 2}", value=ln))
-        ed_caption = st.text_area("Viral Caption & Hashtags", value=proj.get("caption", ""), height=90)
-        if st.button("🎬 Apply Edits & Play Updated Video", use_container_width=True):
-            st.session_state.video_project["title"] = ed_title
-            st.session_state.video_project["hook"] = ed_hook
-            st.session_state.video_project["lines"] = ed_lines
-            st.session_state.video_project["caption"] = ed_caption
-            st.session_state.speak_mode = "video"
-            st.session_state.nonce += 1
-            st.success("Script updated! Pehle tab par jakar updated video dekhein.")
+if __name__ == "__main__":
+    data = generate_script()
+    full_narration = data["hook"] + ". " + " ".join(data["lines"])
+    asyncio.run(make_voiceover(full_narration, "voice.mp3"))
+    build_animated_video(data, "voice.mp3", "reel.mp4")
+    publish_facebook_reel("reel.mp4", data["caption"])
+    print("Non-political upgraded Reel published successfully!")
