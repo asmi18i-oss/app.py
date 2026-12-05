@@ -224,19 +224,35 @@ with st.sidebar:
 
 SELECTED_VOICE_ID = voice_actor.split(" ")[0].strip()
 
-# --- REALISTIC NEURAL VOICE GENERATOR ---
+# --- SAFE FFMPEG RESOLVER (NO RUNTIME PIP INSTALL CRASH) ---
+def get_ffmpeg():
+    for candidate in [
+        shutil.which("ffmpeg"),
+        "/usr/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg"
+    ]:
+        if candidate and os.path.exists(candidate):
+            return candidate
+    try:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and os.path.exists(exe):
+            return exe
+    except Exception:
+        pass
+    raise RuntimeError(
+        "Server par FFmpeg abhi active nahi hai. GitHub par 'packages.txt' (jisme 'ffmpeg' likha ho) save karke "
+        "Streamlit par 'Manage app -> Reboot app' dabayein. Tab tak aap 'Picture Post' direct Facebook par dal sakte hain!"
+    )
+
+# --- REALISTIC NEURAL VOICE GENERATOR (NO RUNTIME PIP CRASH) ---
 def generate_realistic_voice_mp3(text_content, out_mp3="nexus_voice.mp3", voice_id="hi-IN-MadhurNeural"):
     clean_txt = re.sub(r"[#*`_~]", "", text_content).strip()
     if not clean_txt:
         clean_txt = "Namaste, aapka kaam complete ho gaya hai."
 
     try:
-        try:
-            import edge_tts
-        except ImportError:
-            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "edge-tts"], check=False, timeout=45)
-            import edge_tts
-
+        import edge_tts
         async def _run_edge():
             comm = edge_tts.Communicate(clean_txt, voice=voice_id, rate="+3%", pitch="-1Hz")
             await comm.save(out_mp3)
@@ -278,18 +294,6 @@ def generate_realistic_voice_mp3(text_content, out_mp3="nexus_voice.mp3", voice_
         pass
 
     return None, "Browser Voice"
-
-def get_ffmpeg():
-    path = shutil.which("ffmpeg")
-    if path:
-        return path
-    try:
-        import imageio_ffmpeg
-        return imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "imageio-ffmpeg"], check=True)
-        import imageio_ffmpeg
-        return imageio_ffmpeg.get_ffmpeg_exe()
 
 def get_audio_duration_sec(audio_path, default_dur=15.0):
     if not audio_path or not os.path.exists(audio_path):
@@ -408,10 +412,8 @@ def render_hd_facebook_picture(proj, add_overlay=True, out_jpg="nexus_fb_picture
     img = Image.alpha_composite(base, ov).convert("RGB")
     draw = ImageDraw.Draw(img)
 
-    # Gold cinema border
     draw.rectangle([28, 28, W - 28, H - 28], outline=(255, 214, 0), width=4)
 
-    # Top badge
     cat_tag = str(proj.get("category", "VIRAL POST")).upper()[:22]
     badge_f = get_font(28)
     brand_f = get_font(30)
@@ -421,7 +423,6 @@ def render_hd_facebook_picture(proj, add_overlay=True, out_jpg="nexus_fb_picture
     draw.text((84, 74), cat_tag, fill=(255, 255, 255), font=badge_f)
     draw.text((62, 134), "COCKROACH JANTA PARTY • JH01", fill=(255, 214, 0), font=brand_f)
 
-    # Center-bottom Quote / Headline Card
     head_f = get_font(54)
     sub_f = get_font(36)
     headline = proj.get("hook", proj.get("title", "Sachai Aur Junoon"))
@@ -452,8 +453,8 @@ def render_hd_facebook_picture(proj, add_overlay=True, out_jpg="nexus_fb_picture
 def render_hd_mp4_with_voice(proj, out_mp4="nexus_realistic_reel.mp4"):
     if not PIL_OK:
         raise RuntimeError("Pillow library missing on server.")
-    W, H = 720, 1280
     ffmpeg_bin = get_ffmpeg()
+    W, H = 720, 1280
     slides = [proj["hook"]] + proj["lines"]
     visuals = proj.get("visuals", [])
     cat_tag = str(proj.get("category", "REALITY STORY")).upper()[:22]
@@ -660,13 +661,13 @@ def publish_reel_to_facebook(proj):
         raise RuntimeError(f"Publish failed: {fin_res}")
     return page_name, video_id
 
-# --- 4-AGENT AUTONOMOUS MISSION ENGINE (HANDLES VOICE AUDIO + TEXT) ---
+# --- 4-AGENT AUTONOMOUS MISSION ENGINE ---
 def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/wav", force_media=None, auto_publish_fb=False):
     master_prompt = (
         "You are an autonomous 4-Agent AI Studio (ARIA-01 Creative Director, NOVA-H Quality Auditor, "
         "VORTEX-X 8K Visual Architect, TITAN-BOT Neural Voice & Facebook Publisher). "
         "Analyze the user's command (either text or spoken audio in Hindi/Hinglish/English). "
-        "1. First transcribe exactly what the user said into 'transcript'. "
+        "1. Transcribe what the user said into 'transcript'. "
         "2. Decide 'media_type': if user asks for a picture/photo/image/poster ('picture', 'photo', 'image', 'tasveer', 'post'), set 'photo'. "
         "If user asks for a video/reel ('video', 'reel'), set 'video'. "
         "If user only says 'post on FB / Facebook pe dal do' without a new topic, set 'publish_existing'. "
@@ -756,7 +757,6 @@ def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/w
     st.session_state.messages.append({"role": "user", "content": transcript})
     ts = time.strftime("%I:%M %p")
 
-    # Handle publish_existing command
     if media_type == "publish_existing" and st.session_state.active_project is not None:
         existing = st.session_state.active_project
         reports = st.session_state.agent_reports
@@ -799,7 +799,6 @@ def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/w
         st.session_state.nonce += 1
         return
 
-    # --- BUILD PHOTO OR VIDEO PROJECT ---
     st.session_state.fb_status = None
     if media_type == "photo":
         photo_file = render_hd_facebook_picture(proj, add_overlay=poster_overlay, out_jpg="nexus_fb_picture.jpg")
@@ -839,7 +838,7 @@ def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/w
             voice_sum = f"Mission complete! Aapki {kind_lbl} '{proj['title']}' Facebook Page par live post ho gayi hai!"
         except Exception as e:
             titan_status = "FB ERROR"
-            titan_score = "CHECK TOKEN"
+            titan_score = "CHECK SETUP"
             titan_summary = f"Content ban gaya hai, lekin Facebook upload mein error aaya: {e}"
             st.session_state.fb_status = ("error", f"❌ TITAN-BOT Error: {e}")
 
@@ -1206,9 +1205,15 @@ with col_out:
                     let s = 1.0 + p * 0.12;
                     ctx.drawImage(im, (540 - 540*s)/2, (960 - 960*s)/2, 540*s, 960*s);
                   } else {
+                    const hues = [225, 265, 345, 195, 38];
+                    const h = hues[idx % hues.length];
                     const g = ctx.createLinearGradient(0, 0, 540, 960);
-                    g.addColorStop(0, '#0C1224'); g.addColorStop(1, '#261430');
+                    g.addColorStop(0, `hsl(${h}, 68%, 14%)`);
+                    g.addColorStop(1, `hsl(${(h + 42) % 360}, 78%, 26%)`);
                     ctx.fillStyle = g; ctx.fillRect(0, 0, 540, 960);
+                    ctx.strokeStyle = 'rgba(255, 214, 0, 0.35)';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath(); ctx.arc(270, 360, 95 + p * 45, 0, Math.PI * 2); ctx.stroke();
                   }
                   const ov = ctx.createLinearGradient(0, 0, 0, 960);
                   ov.addColorStop(0, 'rgba(5,7,14,0.80)'); ov.addColorStop(0.45, 'rgba(5,7,14,0.14)'); ov.addColorStop(1, 'rgba(5,7,14,0.92)');
