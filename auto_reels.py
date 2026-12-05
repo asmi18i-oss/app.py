@@ -1,5 +1,8 @@
 import os
+import re
+import sys
 import json
+import shutil
 import asyncio
 import textwrap
 import subprocess
@@ -10,6 +13,24 @@ from PIL import Image, ImageDraw, ImageFont
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
 FB_PAGE_ID = os.environ["FB_PAGE_ID"].strip()
 META_ACCESS_TOKEN = os.environ["META_ACCESS_TOKEN"].strip()
+
+
+def get_ffmpeg():
+    path = shutil.which("ffmpeg")
+    if path:
+        return path
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "imageio-ffmpeg"], check=True)
+    import imageio_ffmpeg
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def get_audio_duration(ffmpeg_bin, audio_path):
+    res = subprocess.run([ffmpeg_bin, "-i", audio_path], capture_output=True, text=True)
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", res.stderr or "")
+    if match:
+        hrs, mins, secs = int(match.group(1)), int(match.group(2)), float(match.group(3))
+        return max(hrs * 3600 + mins * 60 + secs, 6.0)
+    return 12.0
 
 
 def generate_script():
@@ -25,7 +46,7 @@ def generate_script():
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"}
     }
-    models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]
+    models = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"]
     for model in models:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
@@ -62,11 +83,8 @@ def get_font(size):
 
 
 def build_video(script_data, audio_path, out_mp4):
-    probe = subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", audio_path
-    ]).decode().strip()
-    total_dur = max(float(probe), 6.0)
+    ffmpeg_bin = get_ffmpeg()
+    total_dur = get_audio_duration(ffmpeg_bin, audio_path)
 
     slides = [script_data["hook"]] + script_data["lines"]
     colors = [(15, 18, 38), (28, 14, 48), (12, 34, 46), (42, 16, 32), (18, 28, 22)]
@@ -104,7 +122,7 @@ def build_video(script_data, audio_path, out_mp4):
         f.write("\n".join(concat_lines))
 
     subprocess.run([
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "slides.txt",
+        ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", "slides.txt",
         "-i", audio_path, "-c:v", "libx264", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-shortest", out_mp4
     ], check=True)
