@@ -1,6 +1,5 @@
 streamlit
-google-genai
-edge-tts
 requests
 Pillow
+edge-tts
 imageio-ffmpeg
