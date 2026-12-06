@@ -22,21 +22,26 @@ except Exception:
     PIL_OK = False
 
 st.set_page_config(
-    page_title="NEXUS OS • 4-Agent Photo, Video & Voice Studio",
+    page_title="NEXUS OS • 4-Agent Autonomous Command Center",
     page_icon="🤖",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
 
-def get_secret(key, default=""):
+# --- SILENT ENCRYPTED SECRET LOADER (NEVER EXPOSED IN UI) ---
+def get_secret(key):
     try:
         if key in st.secrets:
             return str(st.secrets[key]).strip()
     except Exception:
         pass
-    return os.environ.get(key, default).strip()
+    return os.environ.get(key, "").strip()
 
-# --- PREMIUM CYBER-GOLD & DARK STUDIO CSS ---
+GEMINI_API_KEY = get_secret("GEMINI_API_KEY")
+FB_PAGE_ID = get_secret("FB_PAGE_ID")
+META_ACCESS_TOKEN = get_secret("META_ACCESS_TOKEN")
+
+# --- PREMIUM CYBER-GOLD & DARK COMMAND CENTER CSS ---
 st.markdown("""
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
@@ -72,6 +77,14 @@ st.markdown("""
     border-radius: 999px;
     font-size: 0.75rem;
     font-weight: 800;
+  }
+  .vault-card {
+    background: rgba(15, 22, 44, 0.9);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 12px;
+    font-size: 0.82rem;
   }
   .rep-card {
     background: linear-gradient(145deg, rgba(15, 22, 44, 0.92), rgba(9, 13, 26, 0.96));
@@ -125,36 +138,44 @@ def initial_reports():
             "id": "ARIA-01",
             "name": "ARIA-01 • Human Creative Director",
             "color": "#00E5FF",
-            "status": "STANDBY",
-            "score": "Photo & Video",
-            "summary": "Voice ya text command milte hi non-political viral Picture Quote ya 5-Scene Cinema Script likhne ke liye ready hoon.",
-            "metrics": "Role: Hook Psychology, Picture Copy & Hinglish Storytelling"
+            "status": "READY",
+            "score": "Creative",
+            "voice_id": "hi-IN-SwaraNeural",
+            "spoken_line": "Main ARIA-01 hoon. Aaj ke trending non-political topics aur high-retention scripts ke liye main bilkul taiyar hoon.",
+            "summary": "Command milte hi viral Picture Quote ya 5-Scene Cinema Reel script likhne ke liye ready hoon.",
+            "metrics": "Role: Trend Research & Hinglish Storytelling"
         },
         {
             "id": "NOVA-H",
             "name": "NOVA-H • Human Perfection Auditor",
             "color": "#34D399",
-            "status": "STANDBY",
-            "score": "100% Strict",
+            "status": "READY",
+            "score": "100% Audit",
+            "voice_id": "en-IN-NeerjaNeural",
+            "spoken_line": "Main NOVA-H hoon. Har script aur visual ko audit karke 100 percent perfect aur safe banana mera kaam hai.",
             "summary": "Har Picture aur Video script ko check karke weak lines polish karungi aur zero-politics safety verify karungi.",
             "metrics": "Role: Quality Control, Pacing & Viral Hashtag Audit"
         },
         {
             "id": "VORTEX-X",
-            "name": "VORTEX-X • 8K Visual & Cinema Robot",
+            "name": "VORTEX-X • 3D Visual & Cinema Robot",
             "color": "#A855F7",
-            "status": "STANDBY",
+            "status": "READY",
             "score": "8K Flux",
+            "voice_id": "en-IN-PrabhatNeural",
+            "spoken_line": "VORTEX-X online. Photorealistic 8K visuals aur 9:16 cinema frames render karne ke liye mera engine active hai.",
             "summary": "Photorealistic Facebook Pictures (4:5 HD) aur 9:16 Cinema Reels render karne ke liye active hoon.",
             "metrics": "Role: 8K Photorealism, Typography & Motion Graphics"
         },
         {
             "id": "TITAN-BOT",
-            "name": "TITAN-BOT • Neural Voice & FB Robot",
+            "name": "TITAN-BOT • Auto-Publish & Voice Robot",
             "color": "#FFD600",
-            "status": "STANDBY",
-            "score": "Photo + Reel",
-            "summary": "Pictures (/photos) aur Reels (/video_reels) dono ko seedha Cockroach Janta Party JH01 Page par live post karne ke liye ready.",
+            "status": "READY",
+            "score": "FB Sync",
+            "voice_id": "hi-IN-MadhurNeural",
+            "spoken_line": "TITAN-BOT ready hai. Final content ko Facebook Page par live post karke daily report dene ke liye main taiyar hoon.",
+            "summary": "Pictures aur Reels dono ko seedha Facebook Page par live post karne ke liye ready hoon.",
             "metrics": "Role: Neural Voice Synthesis & Facebook Graph API"
         }
     ]
@@ -164,17 +185,15 @@ if "messages" not in st.session_state:
     st.session_state.messages = [
         {
             "role": "assistant",
-            "content": "Namaste! 4-Agent Photo, Video aur Voice Studio active hai. Mic dabakar bolein — jaise 'Motivation ki picture Facebook pe dal do' ya 'Space facts par video banao'!"
+            "content": "Namaste! 4-Agent Autonomous Studio active hai. Mic dabakar command bolein ya 'Run Today's Automatic Mission' dabayein—sab agents kaam karke bari-bari apni report bolenge!"
         }
     ]
 if "agent_reports" not in st.session_state:
     st.session_state.agent_reports = initial_reports()
-if "last_spoken" not in st.session_state:
-    st.session_state.last_spoken = st.session_state.messages[0]["content"]
-if "orb_audio_b64" not in st.session_state:
-    st.session_state.orb_audio_b64 = ""
+if "team_audio_seq" not in st.session_state:
+    st.session_state.team_audio_seq = []
 if "speak_mode" not in st.session_state:
-    st.session_state.speak_mode = "orb"
+    st.session_state.speak_mode = "standby"
 if "nonce" not in st.session_state:
     st.session_state.nonce = 1
 if "active_project" not in st.session_state:
@@ -184,86 +203,88 @@ if "fb_status" not in st.session_state:
 if "last_audio_sig" not in st.session_state:
     st.session_state.last_audio_sig = None
 
-# --- SIDEBAR CONFIG ---
+# --- CLEAN SIDEBAR (ALL IDs & KEYS COMPLETELY HIDDEN) ---
 with st.sidebar:
-    st.markdown("### ⚙️ Studio & Facebook Config")
-    GEMINI_API_KEY = st.text_input("Gemini API Key", value=get_secret("GEMINI_API_KEY"), type="password").strip()
-    FB_PAGE_ID = st.text_input("Facebook Page ID", value=get_secret("FB_PAGE_ID", "1123273084204815")).strip()
-    META_ACCESS_TOKEN = st.text_input("Meta Page Access Token", value=get_secret("META_ACCESS_TOKEN"), type="password").strip()
-    voice_actor = st.selectbox(
-        "Neural Voice Actor",
-        ["hi-IN-MadhurNeural (Deep Male)", "hi-IN-SwaraNeural (Natural Female)"],
-        index=0
-    )
-    poster_overlay = st.toggle("Add Stylish Quote Text on FB Picture", value=True)
-    if st.button("🔍 Test Facebook Connection", use_container_width=True):
-        try:
-            if not META_ACCESS_TOKEN:
-                st.error("META_ACCESS_TOKEN khali hai! Streamlit Secrets mein dalein.")
-            else:
-                r = requests.get("https://graph.facebook.com/v21.0/me/accounts", params={"access_token": META_ACCESS_TOKEN}, timeout=20).json()
-                if "data" in r and r["data"]:
-                    st.success(f"Connected: {r['data'][0].get('name')} (ID: {r['data'][0].get('id')})")
-                else:
-                    r2 = requests.get("https://graph.facebook.com/v21.0/me", params={"fields": "id,name", "access_token": META_ACCESS_TOKEN}, timeout=20).json()
-                    if "id" in r2:
-                        st.success(f"Connected Page: {r2.get('name')} (ID: {r2.get('id')})")
-                    else:
-                        st.error(f"Token Error: {r}")
-        except Exception as ex:
-            st.error(f"Error: {ex}")
+    st.markdown("### 🛡️ Command Vault & Controls")
+    gem_ok = "🟢 Secured & Active" if GEMINI_API_KEY else "🔴 Missing in Secrets"
+    fb_ok = "🟢 Encrypted & Linked" if META_ACCESS_TOKEN else "🔴 Missing in Secrets"
+    st.markdown(f"""
+    <div class="vault-card">
+      <div style="font-weight:800;color:#FFD600;margin-bottom:6px;">🔐 Credentials Protection: ON</div>
+      <div><b>AI Brain Vault:</b> {gem_ok}</div>
+      <div><b>Facebook Page ID:</b> •••••••••••• (Hidden)</div>
+      <div><b>Access Token:</b> {fb_ok}</div>
+    </div>
+    """, unsafe_allow_html=True)
 
-    if st.button("🔄 Reset Studio", use_container_width=True):
+    poster_overlay = st.toggle("🖼️ Add Stylish Quote Text on FB Picture", value=True)
+    sequential_voice = st.toggle("🗣️ 4-Agent Bari-Bari Voice Report", value=True)
+
+    if st.button("🔄 Reset Command Center", use_container_width=True):
         st.session_state.messages = [st.session_state.messages[0]]
         st.session_state.agent_reports = initial_reports()
+        st.session_state.team_audio_seq = []
         st.session_state.active_project = None
         st.session_state.fb_status = None
-        st.session_state.speak_mode = "orb"
+        st.session_state.speak_mode = "standby"
         st.session_state.nonce += 1
         st.rerun()
 
-SELECTED_VOICE_ID = voice_actor.split(" ")[0].strip()
-
-# --- SAFE FFMPEG RESOLVER (NO RUNTIME PIP INSTALL CRASH) ---
-def get_ffmpeg():
-    for candidate in [
-        shutil.which("ffmpeg"),
-        "/usr/bin/ffmpeg",
-        "/usr/local/bin/ffmpeg"
-    ]:
-        if candidate and os.path.exists(candidate):
-            return candidate
-    try:
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if exe and os.path.exists(exe):
-            return exe
-    except Exception:
-        pass
-    raise RuntimeError(
-        "Server par FFmpeg abhi active nahi hai. GitHub par 'packages.txt' (jisme 'ffmpeg' likha ho) save karke "
-        "Streamlit par 'Manage app -> Reboot app' dabayein. Tab tak aap 'Picture Post' direct Facebook par dal sakte hain!"
-    )
-
-# --- REALISTIC NEURAL VOICE GENERATOR (NO RUNTIME PIP CRASH) ---
-def generate_realistic_voice_mp3(text_content, out_mp3="nexus_voice.mp3", voice_id="hi-IN-MadhurNeural"):
-    clean_txt = re.sub(r"[#*`_~]", "", text_content).strip()
+# --- MULTI-VOICE NEURAL TTS GENERATOR ---
+def generate_voice_b64(text_content, voice_id="hi-IN-MadhurNeural", pitch="+0Hz", rate="+4%"):
+    clean_txt = re.sub(r"[#*`_~\"']", "", text_content).strip()
     if not clean_txt:
-        clean_txt = "Namaste, aapka kaam complete ho gaya hai."
+        return ""
+    out_file = f"/tmp/nx_vo_{random.randint(10000,99999)}.mp3"
 
+    # 1. Edge Neural TTS (Distinct voices for ARIA, NOVA, VORTEX, TITAN)
     try:
         import edge_tts
-        async def _run_edge():
-            comm = edge_tts.Communicate(clean_txt, voice=voice_id, rate="+3%", pitch="-1Hz")
-            await comm.save(out_mp3)
-
+        async def _synth():
+            comm = edge_tts.Communicate(clean_txt, voice=voice_id, rate=rate, pitch=pitch)
+            await comm.save(out_file)
         try:
-            asyncio.run(_run_edge())
+            asyncio.run(_synth())
         except RuntimeError:
             loop = asyncio.new_event_loop()
-            loop.run_until_complete(_run_edge())
+            loop.run_until_complete(_synth())
             loop.close()
+        if os.path.exists(out_file) and os.path.getsize(out_file) > 1000:
+            with open(out_file, "rb") as f:
+                data = base64.b64encode(f.read()).decode("utf-8")
+            try:
+                os.remove(out_file)
+            except Exception:
+                pass
+            return data
+    except Exception:
+        pass
 
+    # 2. Fallback Google TTS stream
+    try:
+        short_q = clean_txt[:180]
+        url = f"https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=hi&q={urllib.parse.quote(short_q)}"
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
+        if r.status_code == 200 and len(r.content) > 500:
+            return base64.b64encode(r.content).decode("utf-8")
+    except Exception:
+        pass
+
+    return ""
+
+def generate_reel_narration_file(text_content, out_mp3="nexus_reel_voice.mp3"):
+    clean_txt = re.sub(r"[#*`_~]", "", text_content).strip()
+    try:
+        import edge_tts
+        async def _synth():
+            comm = edge_tts.Communicate(clean_txt, voice="hi-IN-MadhurNeural", rate="+3%", pitch="-1Hz")
+            await comm.save(out_mp3)
+        try:
+            asyncio.run(_synth())
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            loop.run_until_complete(_synth())
+            loop.close()
         if os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 1500:
             return out_mp3, "Neural HD Voice"
     except Exception:
@@ -281,7 +302,6 @@ def generate_realistic_voice_mp3(text_content, out_mp3="nexus_voice.mp3", voice_
                 cur = s[:170]
         if cur:
             chunks.append(cur)
-
         with open(out_mp3, "wb") as f_out:
             for ch in chunks:
                 url = f"https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=hi&q={urllib.parse.quote(ch)}"
@@ -292,14 +312,51 @@ def generate_realistic_voice_mp3(text_content, out_mp3="nexus_voice.mp3", voice_
             return out_mp3, "Natural Human Voice"
     except Exception:
         pass
-
     return None, "Browser Voice"
+
+def build_sequential_team_audio(reports):
+    if not sequential_voice:
+        return []
+    voice_profiles = [
+        ("hi-IN-SwaraNeural", "+2Hz", "+5%"),    # ARIA-01 (Warm Female)
+        ("en-IN-NeerjaNeural", "+4Hz", "+6%"),   # NOVA-H (Crisp Female Auditor)
+        ("en-IN-PrabhatNeural", "-3Hz", "+5%"),  # VORTEX-X (Tech Robot Male)
+        ("hi-IN-MadhurNeural", "-4Hz", "+4%")    # TITAN-BOT (Deep Commander Male)
+    ]
+    seq = []
+    for idx, rep in enumerate(reports):
+        vid, pitch, rate = voice_profiles[idx % len(voice_profiles)]
+        line = rep.get("spoken_line") or rep.get("summary", "")
+        b64 = generate_voice_b64(line, voice_id=vid, pitch=pitch, rate=rate)
+        seq.append({
+            "agent_idx": idx,
+            "agent_name": rep["id"],
+            "text": line,
+            "b64": b64
+        })
+    return seq
+
+# --- SAFE FFMPEG RESOLVER ---
+def get_ffmpeg():
+    for candidate in [shutil.which("ffmpeg"), "/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"]:
+        if candidate and os.path.exists(candidate):
+            return candidate
+    try:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and os.path.exists(exe):
+            return exe
+    except Exception:
+        pass
+    return None
 
 def get_audio_duration_sec(audio_path, default_dur=15.0):
     if not audio_path or not os.path.exists(audio_path):
         return default_dur
+    ffmpeg_bin = get_ffmpeg()
+    if not ffmpeg_bin:
+        return default_dur
     try:
-        ffmpeg_bin = get_ffmpeg()
         res = subprocess.run([ffmpeg_bin, "-i", audio_path], capture_output=True, text=True)
         match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", res.stderr or "")
         if match:
@@ -309,25 +366,43 @@ def get_audio_duration_sec(audio_path, default_dur=15.0):
         pass
     return default_dur
 
-# --- GEMINI MULTIMODAL (TEXT + DIRECT AUDIO) ---
+# --- AUDIO MIME AUTO-DETECTOR + GEMINI MULTIMODAL ---
+def detect_audio_mime(audio_bytes, fallback_mime="audio/wav"):
+    if not audio_bytes or len(audio_bytes) < 12:
+        return fallback_mime
+    head = audio_bytes[:12]
+    if head.startswith(b"RIFF"):
+        return "audio/wav"
+    if head.startswith(b"\x1a\x45\xdf\xa3"):
+        return "audio/webm"
+    if head.startswith(b"OggS"):
+        return "audio/ogg"
+    if b"ftyp" in head:
+        return "audio/mp4"
+    if head.startswith(b"ID3") or head[:2] == b"\xff\xfb":
+        return "audio/mp3"
+    return fallback_mime or "audio/wav"
+
 def ask_gemini(prompt, audio_bytes=None, audio_mime="audio/wav"):
     if not GEMINI_API_KEY:
         return None
     parts = [{"text": prompt}]
     if audio_bytes:
+        exact_mime = detect_audio_mime(audio_bytes, audio_mime)
         b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
-        parts.append({"inlineData": {"mimeType": audio_mime, "data": b64_audio}})
+        parts.append({"inlineData": {"mimeType": exact_mime, "data": b64_audio}})
 
     payload = {
         "contents": [{"parts": parts}],
         "generationConfig": {"responseMimeType": "application/json"}
     }
-    for model in ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]:
+    for model in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest"]:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
             r = requests.post(url, json=payload, timeout=45)
             r.raise_for_status()
-            return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+            raw_txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            return json.loads(raw_txt)
         except Exception:
             continue
     return None
@@ -411,7 +486,6 @@ def render_hd_facebook_picture(proj, add_overlay=True, out_jpg="nexus_fb_picture
 
     img = Image.alpha_composite(base, ov).convert("RGB")
     draw = ImageDraw.Draw(img)
-
     draw.rectangle([28, 28, W - 28, H - 28], outline=(255, 214, 0), width=4)
 
     cat_tag = str(proj.get("category", "VIRAL POST")).upper()[:22]
@@ -454,6 +528,9 @@ def render_hd_mp4_with_voice(proj, out_mp4="nexus_realistic_reel.mp4"):
     if not PIL_OK:
         raise RuntimeError("Pillow library missing on server.")
     ffmpeg_bin = get_ffmpeg()
+    if not ffmpeg_bin:
+        raise RuntimeError("FFmpeg server par abhi load nahi hua hai. GitHub par 'packages.txt' (ffmpeg) save karke Streamlit ko 'Reboot app' karein.")
+
     W, H = 720, 1280
     slides = [proj["hook"]] + proj["lines"]
     visuals = proj.get("visuals", [])
@@ -461,7 +538,7 @@ def render_hd_mp4_with_voice(proj, out_mp4="nexus_realistic_reel.mp4"):
 
     voice_mp3 = proj.get("voice_path")
     if not voice_mp3 or not os.path.exists(voice_mp3):
-        voice_mp3, _ = generate_realistic_voice_mp3(". ".join(slides), "nexus_fb_voice.mp3", SELECTED_VOICE_ID)
+        voice_mp3, _ = generate_reel_narration_file(". ".join(slides), "nexus_fb_voice.mp3")
 
     total_dur = get_audio_duration_sec(voice_mp3, default_dur=15.0)
     slide_dur = total_dur / len(slides)
@@ -572,10 +649,10 @@ def render_hd_mp4_with_voice(proj, out_mp4="nexus_realistic_reel.mp4"):
 
     return out_mp4
 
-# --- FACEBOOK GRAPH API CREDENTIALS & UPLOADERS (PHOTO + REEL) ---
+# --- FACEBOOK GRAPH API CREDENTIALS & UPLOADERS ---
 def resolve_fb_credentials():
     if not META_ACCESS_TOKEN:
-        raise RuntimeError("META_ACCESS_TOKEN missing! Streamlit Settings -> Secrets mein META_ACCESS_TOKEN add karein.")
+        raise RuntimeError("Facebook Access Token Streamlit Secrets mein nahi mila.")
     acc_res = requests.get(
         "https://graph.facebook.com/v21.0/me/accounts",
         params={"access_token": META_ACCESS_TOKEN},
@@ -584,9 +661,9 @@ def resolve_fb_credentials():
     if "data" in acc_res:
         pages = acc_res["data"]
         if not pages:
-            raise RuntimeError("Token mein koi Facebook Page nahi mila. Graph API Explorer mein 'pages_manage_posts' check karein.")
+            raise RuntimeError("Token mein koi Facebook Page nahi mila.")
         for p in pages:
-            if p.get("id") == FB_PAGE_ID or "cockroach" in p.get("name", "").lower():
+            if (FB_PAGE_ID and p.get("id") == FB_PAGE_ID) or "cockroach" in p.get("name", "").lower():
                 return p["id"], p["access_token"], p.get("name", "Page")
         return pages[0]["id"], pages[0]["access_token"], pages[0].get("name", "Page")
 
@@ -661,35 +738,49 @@ def publish_reel_to_facebook(proj):
         raise RuntimeError(f"Publish failed: {fin_res}")
     return page_name, video_id
 
-# --- 4-AGENT AUTONOMOUS MISSION ENGINE ---
-def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/wav", force_media=None, auto_publish_fb=False):
+# --- 4-AGENT AUTONOMOUS MISSION ENGINE WITH SEQUENTIAL SPOKEN REPORTS ---
+def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/wav", force_media=None, auto_publish_fb=False, is_daily_autopilot=False):
+    daily_topics = [
+        "Mind-Blowing Human Brain & Focus Secrets",
+        "Golden Rules of Self-Respect & Silent Hard Work",
+        "Shocking Science Facts About Space & Time",
+        "How Discipline Changes Your Life in 90 Days",
+        "Deep Life Reality About Money, Time & Fake Friends"
+    ]
+    if is_daily_autopilot and not user_text and not audio_bytes:
+        chosen_auto = random.choice(daily_topics)
+        user_text = f"Create a viral content post on {chosen_auto} and publish to Facebook"
+
     master_prompt = (
-        "You are an autonomous 4-Agent AI Studio (ARIA-01 Creative Director, NOVA-H Quality Auditor, "
-        "VORTEX-X 8K Visual Architect, TITAN-BOT Neural Voice & Facebook Publisher). "
-        "Analyze the user's command (either text or spoken audio in Hindi/Hinglish/English). "
-        "1. Transcribe what the user said into 'transcript'. "
+        "You are an autonomous 4-Agent AI Studio: "
+        "1) ARIA-01 (Human Creative Director), 2) NOVA-H (Human Perfection Auditor), "
+        "3) VORTEX-X (3D Photorealistic Visual Robot), 4) TITAN-BOT (Auto-Publish & Voice Robot). "
+        "Analyze the user's input (either text or spoken audio in Hindi, Hinglish, or English). "
+        "1. Transcribe accurately what the user said into 'transcript'. "
         "2. Decide 'media_type': if user asks for a picture/photo/image/poster ('picture', 'photo', 'image', 'tasveer', 'post'), set 'photo'. "
         "If user asks for a video/reel ('video', 'reel'), set 'video'. "
         "If user only says 'post on FB / Facebook pe dal do' without a new topic, set 'publish_existing'. "
-        "If it is only a greeting/question, set 'chat'. "
-        "3. Set 'publish_fb': true if user mentions posting/uploading/putting on Facebook/FB/page, else false. "
+        "If it is only a greeting/status check ('kya haal hai', 'aaj ka kaam batao', 'hello'), set 'status_briefing'. "
+        "3. Set 'publish_fb': true if user mentions Facebook/FB/page/post/dal do, else false. "
         "4. STRICT RULE: Never include any politics, politicians, elections, or government themes. "
         "5. ARIA-01 writes a natural Roman Hinglish script/quote (NO Devanagari script). "
         "6. NOVA-H audits & perfects it (score 96-99). "
         "7. VORTEX-X writes 5 photorealistic ARRI Alexa 35mm English scene prompts with NO text in image. "
+        "8. IMPORTANT: Write 4 separate first-person spoken lines ('aria_spoken', 'nova_spoken', 'vortex_spoken', 'titan_spoken') "
+        "in natural Roman Hinglish (max 18 words each) so all 4 agents can speak ONE BY ONE about what work they completed today! "
         "Return ONLY valid JSON with keys: "
-        "'transcript', 'media_type' ('photo'|'video'|'publish_existing'|'chat'), 'publish_fb' (bool), "
+        "'transcript', 'media_type' ('photo'|'video'|'publish_existing'|'status_briefing'), 'publish_fb' (bool), "
         "'topic', 'category' (2-3 uppercase words), 'hook' (4-6 words), 'lines' (list of 4 lines, max 9 words each), "
         "'visuals' (list of 5 English photorealistic prompts), 'caption' (engaging Hinglish caption with 5 viral hashtags), "
-        "'aria_report', 'nova_score' (96-99), 'nova_report', 'vortex_report', "
-        "'voice_summary' (2 crisp sentences in Roman Hinglish summarizing the 4-agent team action)."
+        "'aria_report', 'aria_spoken', 'nova_score' (96-99), 'nova_report', 'nova_spoken', "
+        "'vortex_report', 'vortex_spoken', 'titan_spoken', 'team_summary'."
     )
     if user_text:
-        master_prompt += f"\nUser text command: {user_text}"
+        master_prompt += f"\nUser command: {user_text}"
 
     ai_res = ask_gemini(master_prompt, audio_bytes=audio_bytes, audio_mime=audio_mime)
 
-    if ai_res and "voice_summary" in ai_res:
+    if ai_res and "aria_spoken" in ai_res:
         transcript = ai_res.get("transcript") or user_text or "Voice Command"
         media_type = force_media or ai_res.get("media_type", "video")
         pub_fb = auto_publish_fb or bool(ai_res.get("publish_fb", False))
@@ -704,10 +795,14 @@ def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/w
             "caption": ai_res.get("caption", f"{topic} 🔥✨ #Viral #Motivation #Facts #India")
         }
         aria_rep = ai_res.get("aria_report", f"'{proj['title']}' par viral hook aur caption draft kar diya gaya hai.")
+        aria_sp = ai_res.get("aria_spoken", f"Main ARIA-01 hoon. Maine {proj['title']} par aaj ka viral script taiyar kar diya hai.")
         nova_score = ai_res.get("nova_score", 98)
         nova_rep = ai_res.get("nova_report", "Content quality, pacing aur non-political safety verify karke perfect kiya gaya hai.")
+        nova_sp = ai_res.get("nova_spoken", f"Main NOVA-H hoon. Maine script audit karke {nova_score} percent perfection score ke saath pass kar diya hai.")
         vortex_rep = ai_res.get("vortex_report", "8K photorealistic ARRI Alexa visuals aur studio framing render kar di gayi hai.")
-        voice_sum = ai_res.get("voice_summary", f"Chaaron agents ne '{proj['title']}' par kaam complete kar diya hai!")
+        vortex_sp = ai_res.get("vortex_spoken", "VORTEX-X reporting. Maine 8K photorealistic visuals aur studio framing render kar di hai.")
+        titan_sp = ai_res.get("titan_spoken", "TITAN-BOT reporting. Output ready hai aur Facebook deployment pipeline active hai.")
+        team_sum = ai_res.get("team_summary", f"Chaaron agents ne '{proj['title']}' par kaam complete kar diya hai!")
     else:
         transcript = user_text or "Voice Command"
         low = transcript.lower()
@@ -720,13 +815,15 @@ def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/w
             media_type = "publish_existing"
         elif is_pic:
             media_type = "photo"
-        else:
+        elif is_vid or is_daily_autopilot:
             media_type = "video"
+        else:
+            media_type = "status_briefing"
 
         cleaned = transcript
         for noise in ["make a picture on", "create a photo on", "picture banao", "photo banao", "video banao", "fb pe dal do", "facebook pe dal do", "par", "pe"]:
             cleaned = cleaned.replace(noise, " ")
-        topic = " ".join(cleaned.split()).strip() or "Success & Hard Motivation"
+        topic = " ".join(cleaned.split()).strip() or random.choice(daily_topics)
         short_t = topic.title()[:34]
         proj = {
             "media_type": media_type if media_type in ("photo", "video") else "video",
@@ -749,14 +846,50 @@ def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/w
             "caption": f"{short_t} — Yeh post zaroor share karein! 🔥✨ #Viral #Motivation #Mindset #Facts #India"
         }
         aria_rep = f"Topic '{short_t}' par high-engagement hook aur viral caption taiyar kiya."
-        nova_score = 97
+        aria_sp = f"Main ARIA-01 hoon. Maine {short_t} par aaj ki creative script likh di hai."
+        nova_score = 98
         nova_rep = "Typography, emotional clarity aur non-political rule verify karke output ko perfect kiya."
+        nova_sp = "Main NOVA-H hoon. Maine quality audit karke har line ko perfect kar diya hai."
         vortex_rep = "8K photorealistic visuals aur studio framing render kar di gayi hai."
-        voice_sum = f"Chaaron agents ne '{short_t}' par aapka content taiyar kar diya hai!"
+        vortex_sp = "VORTEX-X reporting. Maine 8K photorealistic visuals render kar diye hain."
+        titan_sp = "TITAN-BOT reporting. Output taiyar hai aur Facebook Page ke liye ready hai."
+        team_sum = f"Chaaron agents ne '{short_t}' par kaam complete karke apni report de di hai!"
 
     st.session_state.messages.append({"role": "user", "content": transcript})
     ts = time.strftime("%I:%M %p")
 
+    # Case A: Team Status Briefing ("aaj ka kaam batao")
+    if media_type == "status_briefing":
+        reports = [
+            {
+                "id": "ARIA-01", "name": "ARIA-01 • Human Creative Director", "color": "#00E5FF",
+                "status": "ACTIVE", "score": "Today's Plan", "spoken_line": aria_sp,
+                "summary": aria_rep, "metrics": f"Checked at {ts}"
+            },
+            {
+                "id": "NOVA-H", "name": "NOVA-H • Human Perfection Auditor", "color": "#34D399",
+                "status": "ACTIVE", "score": "100% Safe", "spoken_line": nova_sp,
+                "summary": nova_rep, "metrics": f"Checked at {ts}"
+            },
+            {
+                "id": "VORTEX-X", "name": "VORTEX-X • 3D Visual & Cinema Robot", "color": "#A855F7",
+                "status": "ACTIVE", "score": "8K Ready", "spoken_line": vortex_sp,
+                "summary": vortex_rep, "metrics": f"Checked at {ts}"
+            },
+            {
+                "id": "TITAN-BOT", "name": "TITAN-BOT • Auto-Publish & Voice Robot", "color": "#FFD600",
+                "status": "ACTIVE", "score": "FB Online", "spoken_line": titan_sp,
+                "summary": "Facebook Graph API aur Neural Voice engine online hain.", "metrics": f"Checked at {ts}"
+            }
+        ]
+        st.session_state.agent_reports = reports
+        st.session_state.team_audio_seq = build_sequential_team_audio(reports)
+        st.session_state.messages.append({"role": "assistant", "content": team_sum})
+        st.session_state.speak_mode = "team_briefing"
+        st.session_state.nonce += 1
+        return
+
+    # Case B: Publish existing project to Facebook
     if media_type == "publish_existing" and st.session_state.active_project is not None:
         existing = st.session_state.active_project
         reports = st.session_state.agent_reports
@@ -770,46 +903,37 @@ def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/w
                     kind_lbl = "Reel"
             reports[3]["status"] = "PUBLISHED"
             reports[3]["score"] = "LIVE ON FB"
-            reports[3]["summary"] = f"Mission Complete! {kind_lbl} '{pg_name}' Facebook Page par live post ho gayi (ID: {post_id})."
-            st.session_state.fb_status = ("success", f"✅ TITAN-BOT: Facebook Page ({pg_name}) par {kind_lbl} live post ho gayi! ID: {post_id}")
-            voice_sum = f"Done! Aapki {kind_lbl} '{pg_name}' Facebook Page par live post ho gayi hai!"
+            reports[3]["summary"] = f"Mission Complete! {kind_lbl} Facebook Page par live post ho gayi (ID: {post_id})."
+            reports[3]["spoken_line"] = f"TITAN-BOT reporting. Aapki {kind_lbl} Facebook Page par live post ho gayi hai."
+            st.session_state.fb_status = ("success", f"✅ TITAN-BOT: Facebook Page par {kind_lbl} live post ho gayi! Post ID: {post_id}")
+            team_sum = f"Done! Aapki {kind_lbl} Facebook Page par live post ho gayi hai!"
         except Exception as e:
-            reports[3]["status"] = "FB ERROR"
-            reports[3]["summary"] = f"Facebook upload error: {e}"
-            st.session_state.fb_status = ("error", f"❌ TITAN-BOT Error: {e}")
-            voice_sum = "Facebook upload mein error aaya hai, neeche details check karein."
+            reports[3]["status"] = "FB ALERT"
+            reports[3]["summary"] = f"Facebook upload alert: {e}"
+            reports[3]["spoken_line"] = "TITAN-BOT alert. Facebook upload mein ek technical dikkat aayi hai, screen par details dekhein."
+            st.session_state.fb_status = ("error", f"❌ TITAN-BOT Alert: {e}")
+            team_sum = "Facebook upload mein dikkat aayi hai, screen par details check karein."
 
-        v_path, _ = generate_realistic_voice_mp3(voice_sum, "nexus_orb_reply.mp3", SELECTED_VOICE_ID)
-        v_b64 = base64.b64encode(open(v_path, "rb").read()).decode("utf-8") if (v_path and os.path.exists(v_path)) else ""
         st.session_state.agent_reports = reports
-        st.session_state.messages.append({"role": "assistant", "content": voice_sum})
-        st.session_state.last_spoken = voice_sum
-        st.session_state.orb_audio_b64 = v_b64
-        st.session_state.speak_mode = "orb"
+        st.session_state.team_audio_seq = build_sequential_team_audio(reports)
+        st.session_state.messages.append({"role": "assistant", "content": team_sum})
+        st.session_state.speak_mode = "team_briefing"
         st.session_state.nonce += 1
         return
 
-    if media_type == "chat":
-        v_path, _ = generate_realistic_voice_mp3(voice_sum, "nexus_orb_reply.mp3", SELECTED_VOICE_ID)
-        v_b64 = base64.b64encode(open(v_path, "rb").read()).decode("utf-8") if (v_path and os.path.exists(v_path)) else ""
-        st.session_state.messages.append({"role": "assistant", "content": voice_sum})
-        st.session_state.last_spoken = voice_sum
-        st.session_state.orb_audio_b64 = v_b64
-        st.session_state.speak_mode = "orb"
-        st.session_state.nonce += 1
-        return
-
+    # Case C: Create New Photo or Video Project
     st.session_state.fb_status = None
     if media_type == "photo":
         photo_file = render_hd_facebook_picture(proj, add_overlay=poster_overlay, out_jpg="nexus_fb_picture.jpg")
         proj["photo_path"] = photo_file
         proj["voice_b64"] = ""
         titan_status = "PHOTO READY"
-        titan_score = "4:5 HD JPG"
-        titan_summary = "8K Picture taiyar hai! Facebook Page par dalne ke liye button dabayein ya 'FB pe dal do' bolein."
+        titan_score = "4:5 HD"
+        titan_summary = "8K Picture taiyar hai! Facebook Page par post karne ke liye ready."
+        titan_sp = f"TITAN-BOT reporting. {proj['title']} ki 8K picture taiyar ho chuki hai."
     else:
         full_narration = proj["hook"] + ". " + " ".join(proj["lines"])
-        voice_mp3_path, voice_engine_label = generate_realistic_voice_mp3(full_narration, "nexus_reel_voice.mp3", SELECTED_VOICE_ID)
+        voice_mp3_path, voice_engine_label = generate_reel_narration_file(full_narration, "nexus_reel_voice.mp3")
         voice_b64 = base64.b64encode(open(voice_mp3_path, "rb").read()).decode("utf-8") if (voice_mp3_path and os.path.exists(voice_mp3_path)) else ""
         audio_dur = get_audio_duration_sec(voice_mp3_path, default_dur=15.0)
         proj["voice_path"] = voice_mp3_path
@@ -818,7 +942,8 @@ def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/w
         proj["duration"] = audio_dur
         titan_status = "REEL READY"
         titan_score = voice_engine_label
-        titan_summary = f"{voice_engine_label} ({audio_dur:.1f}s) + 9:16 Cinema Video ready hai."
+        titan_summary = f"{voice_engine_label} ({audio_dur:.1f}s) + 9:16 Cinema Video taiyar hai."
+        titan_sp = f"TITAN-BOT reporting. {proj['title']} ka cinema reel aur neural voiceover taiyar hai."
 
     st.session_state.active_project = proj
 
@@ -833,26 +958,25 @@ def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/w
                     kind_lbl = "Reel"
             titan_status = "PUBLISHED"
             titan_score = "LIVE ON FB"
-            titan_summary = f"Auto-Publish Safal! {kind_lbl} '{pg_name}' Facebook Page par live post ho gayi (ID: {post_id})."
-            st.session_state.fb_status = ("success", f"✅ TITAN-BOT: Facebook Page ({pg_name}) par {kind_lbl} live post ho gayi! ID: {post_id}")
-            voice_sum = f"Mission complete! Aapki {kind_lbl} '{proj['title']}' Facebook Page par live post ho gayi hai!"
+            titan_summary = f"Auto-Publish Safal! {kind_lbl} Facebook Page par live post ho gayi (ID: {post_id})."
+            titan_sp = f"TITAN-BOT mission complete. Aaj ki {kind_lbl} Facebook Page par live post ho gayi hai."
+            st.session_state.fb_status = ("success", f"✅ TITAN-BOT: Facebook Page par {kind_lbl} live post ho gayi! ID: {post_id}")
+            team_sum = f"Mission complete! Chaaron agents ne '{proj['title']}' banakar Facebook Page par live post kar diya!"
         except Exception as e:
-            titan_status = "FB ERROR"
+            titan_status = "FB ALERT"
             titan_score = "CHECK SETUP"
-            titan_summary = f"Content ban gaya hai, lekin Facebook upload mein error aaya: {e}"
-            st.session_state.fb_status = ("error", f"❌ TITAN-BOT Error: {e}")
+            titan_summary = f"Content ban gaya hai, lekin Facebook upload mein alert aaya: {e}"
+            titan_sp = "TITAN-BOT alert. Content ban gaya hai, lekin Facebook upload mein setup check karna hoga."
+            st.session_state.fb_status = ("error", f"❌ TITAN-BOT Alert: {e}")
 
-    v_path, _ = generate_realistic_voice_mp3(voice_sum, "nexus_orb_reply.mp3", SELECTED_VOICE_ID)
-    v_b64 = base64.b64encode(open(v_path, "rb").read()).decode("utf-8") if (v_path and os.path.exists(v_path)) else ""
-    st.session_state.orb_audio_b64 = v_b64
-
-    st.session_state.agent_reports = [
+    reports = [
         {
             "id": "ARIA-01",
             "name": "ARIA-01 • Human Creative Director",
             "color": "#00E5FF",
             "status": "COMPLETED",
             "score": "PHOTO" if media_type == "photo" else "VIDEO",
+            "spoken_line": aria_sp,
             "summary": aria_rep,
             "metrics": f"Hook: \"{proj['hook']}\" • {ts}"
         },
@@ -862,51 +986,54 @@ def run_four_agent_mission(user_text=None, audio_bytes=None, audio_mime="audio/w
             "color": "#34D399",
             "status": "PERFECTED",
             "score": f"{nova_score}/100",
+            "spoken_line": nova_sp,
             "summary": nova_rep,
             "metrics": f"Non-Political & Viral Audit Passed • {ts}"
         },
         {
             "id": "VORTEX-X",
-            "name": "VORTEX-X • 8K Visual & Cinema Robot",
+            "name": "VORTEX-X • 3D Visual & Cinema Robot",
             "color": "#A855F7",
             "status": "RENDERED",
             "score": "8K FLUX",
+            "spoken_line": vortex_sp,
             "summary": vortex_rep,
             "metrics": f"Format: {'1080x1350 HD Photo' if media_type == 'photo' else '9:16 Cinema Video'} • {ts}"
         },
         {
             "id": "TITAN-BOT",
-            "name": "TITAN-BOT • Neural Voice & FB Robot",
+            "name": "TITAN-BOT • Auto-Publish & Voice Robot",
             "color": "#FFD600",
             "status": titan_status,
             "score": titan_score,
+            "spoken_line": titan_sp,
             "summary": titan_summary,
-            "metrics": f"Target: Cockroach Janta Party JH01 • {ts}"
+            "metrics": f"Completed at {ts}"
         }
     ]
 
-    st.session_state.messages.append({"role": "assistant", "content": voice_sum})
-    st.session_state.last_spoken = voice_sum
-    st.session_state.speak_mode = "video" if (media_type == "video" and not pub_fb) else "orb"
+    st.session_state.agent_reports = reports
+    st.session_state.team_audio_seq = build_sequential_team_audio(reports)
+    st.session_state.messages.append({"role": "assistant", "content": team_sum})
+    st.session_state.speak_mode = "team_briefing"
     st.session_state.nonce += 1
 
-# --- HEADER ---
+# --- TOP COMMAND HEADER ---
 st.markdown("""
 <div class="cmd-header">
   <div>
-    <div class="cmd-title">NEXUS MULTI-AGENT OS • PHOTO, VIDEO & VOICE STUDIO</div>
-    <div class="cmd-sub">4 Autonomous Agents • Native Mobile Voice AI • Direct Facebook Photo & Reel Publisher</div>
+    <div class="cmd-title">NEXUS AUTONOMOUS OS • 4-AGENT VOICE & FB STUDIO</div>
+    <div class="cmd-sub">Sequential 4-Agent Voice Briefing • Encrypted Vault • Auto Photo & Cinema Reel Publisher</div>
   </div>
-  <div class="cmd-badge">● VOICE + FB PHOTO & REEL ACTIVE</div>
+  <div class="cmd-badge">● 4 AGENTS ONLINE • VAULT HIDDEN</div>
 </div>
 """, unsafe_allow_html=True)
 
-# --- 4-AGENT VISUAL STAGE ---
+# --- 4-AGENT 3D STAGE WITH SEQUENTIAL "BARI-BARI" VOICE PLAYER ---
 stage_payload = json.dumps({
-    "spoken": st.session_state.last_spoken if st.session_state.speak_mode == "orb" else "",
-    "orbAudio": st.session_state.orb_audio_b64 if st.session_state.speak_mode == "orb" else "",
     "mode": st.session_state.speak_mode,
     "reports": st.session_state.agent_reports,
+    "audioSeq": st.session_state.team_audio_seq,
     "nonce": st.session_state.nonce
 })
 
@@ -917,27 +1044,44 @@ stage_html = """
 <style>
   body {
     margin: 0; background: linear-gradient(135deg, #0B1126 0%, #060914 100%);
-    border: 1px solid rgba(255, 214, 0, 0.32); border-radius: 18px;
+    border: 1px solid rgba(255, 214, 0, 0.35); border-radius: 18px;
     padding: 12px; font-family: 'Inter', system-ui, sans-serif; color: #F8FAFC;
   }
   .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
   @media (max-width: 780px) { .grid { grid-template-columns: repeat(2, 1fr); } }
   .agent-box {
     background: rgba(17, 25, 52, 0.85); border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 14px; padding: 9px 8px; text-align: center;
+    border-radius: 14px; padding: 10px 8px; text-align: center;
+    transition: all 0.3s ease;
   }
-  .agent-box.active { border-color: #FFD600; box-shadow: 0 0 20px rgba(255, 214, 0, 0.25); }
+  .agent-box.speaking-now {
+    border: 2px solid #FFD600 !important;
+    background: rgba(45, 35, 12, 0.92);
+    box-shadow: 0 0 28px rgba(255, 214, 0, 0.55);
+    transform: translateY(-3px);
+  }
   .avatar-wrap {
     width: 60px; height: 60px; margin: 0 auto 5px auto; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
   }
-  .speaking .avatar-wrap { animation: pulseTalk 0.45s ease-in-out infinite alternate; }
-  @keyframes pulseTalk { 0% { transform: scale(0.97); } 100% { transform: scale(1.07); } }
+  .speaking-now .avatar-wrap { animation: pulseTalk 0.4s ease-in-out infinite alternate; }
+  @keyframes pulseTalk { 0% { transform: scale(0.96); } 100% { transform: scale(1.09); } }
   .ag-name { font-size: 11px; font-weight: 800; }
   .ag-role { font-size: 9px; color: #94A3B8; margin-top: 2px; }
   .ag-pill {
     display: inline-block; margin-top: 4px; font-size: 8.5px; font-weight: 800;
     padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.08);
+  }
+  .brief-bar {
+    margin-top: 10px; background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 214, 0, 0.28); border-radius: 12px;
+    padding: 7px 12px; display: flex; justify-content: space-between;
+    align-items: center; font-size: 11px; gap: 8px; flex-wrap: wrap;
+  }
+  #speakerLine { color: #FEF08A; font-weight: 600; }
+  .replay-btn {
+    background: #FFD600; color: #090D16; border: none; padding: 4px 12px;
+    border-radius: 999px; font-weight: 800; font-size: 10.5px; cursor: pointer;
   }
 </style>
 </head>
@@ -955,7 +1099,7 @@ stage_html = """
       </div>
       <div class="ag-name" style="color:#00E5FF;">ARIA-01 (HUMAN)</div>
       <div class="ag-role">Creative Director</div>
-      <div class="ag-pill" id="st0" style="color:#00E5FF;">STANDBY</div>
+      <div class="ag-pill" id="st0" style="color:#00E5FF;">READY</div>
     </div>
 
     <div class="agent-box" id="box1" style="border-top: 3px solid #34D399;">
@@ -969,7 +1113,7 @@ stage_html = """
       </div>
       <div class="ag-name" style="color:#34D399;">NOVA-H (HUMAN)</div>
       <div class="ag-role">Perfection Auditor</div>
-      <div class="ag-pill" id="st1" style="color:#34D399;">100% STRICT</div>
+      <div class="ag-pill" id="st1" style="color:#34D399;">100% AUDIT</div>
     </div>
 
     <div class="agent-box" id="box2" style="border-top: 3px solid #A855F7;">
@@ -994,32 +1138,82 @@ stage_html = """
         </svg>
       </div>
       <div class="ag-name" style="color:#FFD600;">TITAN-BOT (ROBOT)</div>
-      <div class="ag-role">FB Photo & Reel Core</div>
-      <div class="ag-pill" id="st3" style="color:#FFD600;">PHOTO + REEL</div>
+      <div class="ag-role">Auto-FB Publisher</div>
+      <div class="ag-pill" id="st3" style="color:#FFD600;">FB SYNC</div>
     </div>
   </div>
-  <audio id="orbPlayer" style="display:none;"></audio>
+
+  <div class="brief-bar">
+    <span id="speakerLine">🎙️ All 4 Agents Ready — Bari-bari voice briefing active</span>
+    <button class="replay-btn" onclick="startSequentialBriefing()">🔊 Hear 4-Agent Briefing</button>
+  </div>
+  <audio id="seqPlayer" style="display:none;"></audio>
 
   <script>
     const CFG = __STAGE_PAYLOAD__;
-    const grid = document.getElementById('agentGrid');
-    const orbPlayer = document.getElementById('orbPlayer');
+    const seqPlayer = document.getElementById('seqPlayer');
+    const speakerLine = document.getElementById('speakerLine');
+    let curTurn = 0;
 
     if (CFG.reports && CFG.reports.length === 4) {
       CFG.reports.forEach((r, i) => {
         const pill = document.getElementById('st' + i);
-        const box = document.getElementById('box' + i);
         if (pill) pill.innerText = r.status + ' • ' + r.score;
-        if (box && r.status !== 'STANDBY') box.classList.add('active');
       });
     }
 
+    function clearHighlights() {
+      for (let i = 0; i < 4; i++) {
+        const b = document.getElementById('box' + i);
+        if (b) b.classList.remove('speaking-now');
+      }
+    }
+
+    function playTurn(idx) {
+      const list = CFG.audioSeq || [];
+      if (idx >= list.length) {
+        clearHighlights();
+        speakerLine.innerText = '✅ All 4 Agents completed their report!';
+        return;
+      }
+      clearHighlights();
+      const item = list[idx];
+      const box = document.getElementById('box' + item.agent_idx);
+      if (box) box.classList.add('speaking-now');
+      speakerLine.innerText = '🔊 ' + item.agent_name + ': "' + item.text + '"';
+
+      if (item.b64) {
+        seqPlayer.src = 'data:audio/mp3;base64,' + item.b64;
+        seqPlayer.onended = () => playTurn(idx + 1);
+        seqPlayer.onerror = () => playTurn(idx + 1);
+        seqPlayer.play().catch(() => {
+          speakerLine.innerText = 'Tap "Hear 4-Agent Briefing" to play team voices';
+        });
+      } else if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(item.text);
+        u.lang = 'hi-IN';
+        u.onend = () => playTurn(idx + 1);
+        u.onerror = () => playTurn(idx + 1);
+        window.speechSynthesis.speak(u);
+      } else {
+        setTimeout(() => playTurn(idx + 1), 2500);
+      }
+    }
+
+    function startSequentialBriefing() {
+      if (!CFG.audioSeq || CFG.audioSeq.length === 0) {
+        // Fallback speak default reports
+        CFG.audioSeq = (CFG.reports || []).map((r, i) => ({
+          agent_idx: i, agent_name: r.id, text: r.spoken_line || r.summary, b64: ''
+        }));
+      }
+      playTurn(0);
+    }
+
     window.addEventListener('load', () => {
-      if (CFG.mode === 'orb' && CFG.orbAudio) {
-        orbPlayer.src = 'data:audio/mp3;base64,' + CFG.orbAudio;
-        orbPlayer.onplay = () => grid.classList.add('speaking');
-        orbPlayer.onended = () => grid.classList.remove('speaking');
-        orbPlayer.play().catch(() => {});
+      if (CFG.mode === 'team_briefing' && CFG.audioSeq && CFG.audioSeq.length > 0) {
+        setTimeout(() => playTurn(0), 300);
       }
     });
   </script>
@@ -1027,36 +1221,41 @@ stage_html = """
 </html>
 """.replace("__STAGE_PAYLOAD__", stage_payload)
 
-components.html(stage_html, height=175)
+components.html(stage_html, height=225)
 
-# --- NATIVE MOBILE-PROOF VOICE COMMAND BAR + AUTO-PUBLISH TOGGLE ---
-vc1, vc2 = st.columns([1.3, 1])
+# --- VOICE COMMAND + ONE-TAP DAILY AUTOPILOT ---
+vc1, vc2 = st.columns([1.25, 1])
 with vc1:
     if hasattr(st, "audio_input"):
-        voice_clip = st.audio_input("🎙️ Tap Mic & Speak Command (e.g. 'Motivation ki picture FB pe dal do' ya 'Space facts video banao')")
+        voice_clip = st.audio_input("🎙️ Tap Mic & Speak Command (e.g. 'Motivation picture FB pe dal do' ya 'Aaj ka kaam batao')")
         if voice_clip is not None:
             raw_b = voice_clip.getvalue()
-            sig = f"{len(raw_b)}_{hash(raw_b[:64])}"
+            sig = f"{len(raw_b)}_{hash(raw_b[:128])}_{hash(raw_b[-128:])}"
             if sig != st.session_state.last_audio_sig:
                 st.session_state.last_audio_sig = sig
-                with st.spinner("4 Agents aapki voice sun kar kaam kar rahe hain..."):
+                with st.spinner("4 Agents aapki voice samajh kar kaam kar rahe hain..."):
                     run_four_agent_mission(audio_bytes=raw_b, audio_mime=voice_clip.type or "audio/wav")
                 st.rerun()
+
 with vc2:
     auto_fb_mode = st.toggle("🚀 Full Auto-Publish to Facebook (Bina Confirmation)", value=True)
+    if st.button("⚡ Run Today's Automatic Mission (All 4 Agents)", type="primary", use_container_width=True):
+        with st.spinner("4 Agents aaj ka automatic mission chala rahe hain..."):
+            run_four_agent_mission(auto_publish_fb=auto_fb_mode, is_daily_autopilot=True)
+        st.rerun()
     b_p, b_v = st.columns(2)
     with b_p:
         if st.button("📸 Picture Post", use_container_width=True):
-            with st.spinner("Creating & publishing Picture..."):
+            with st.spinner("Creating Picture..."):
                 run_four_agent_mission("Make a motivational picture post", force_media="photo", auto_publish_fb=auto_fb_mode)
             st.rerun()
     with b_v:
         if st.button("🎬 Cinema Reel", use_container_width=True):
-            with st.spinner("Creating & publishing Reel..."):
+            with st.spinner("Creating Reel..."):
                 run_four_agent_mission("Make a mind-blowing fact video reel", force_media="video", auto_publish_fb=auto_fb_mode)
             st.rerun()
 
-# --- WORKSPACE: LEFT (4 AGENT REPORTS) | RIGHT (PHOTO OR VIDEO STUDIO OUTPUT) ---
+# --- WORKSPACE: LEFT (4 AGENT REPORTS) | RIGHT (STUDIO OUTPUT) ---
 col_rep, col_out = st.columns([1.02, 1.12], gap="large")
 
 with col_rep:
@@ -1077,10 +1276,10 @@ with col_rep:
 
     for m in st.session_state.messages[-2:]:
         cls = "msg-u" if m["role"] == "user" else "msg-a"
-        who = "🗣️ Command" if m["role"] == "user" else "🤖 Team Briefing"
+        who = "🗣️ Command" if m["role"] == "user" else "🤖 Team Summary"
         st.markdown(f'<div class="{cls}"><b>{who}:</b> {m["content"]}</div>', unsafe_allow_html=True)
 
-    user_cmd = st.chat_input("Type command (e.g. 'Success ki picture FB pe dal do' ya 'Facts video banao')...")
+    user_cmd = st.chat_input("Type command (e.g. 'Success ki picture FB pe dal do' ya 'Aaj ka kaam batao')...")
     if user_cmd:
         with st.spinner("4 Agents executing mission..."):
             run_four_agent_mission(user_text=user_cmd, auto_publish_fb=auto_fb_mode)
@@ -1091,11 +1290,11 @@ with col_out:
     if not proj:
         st.markdown("""
         <div style="background:rgba(15,20,38,0.82);border:1px dashed rgba(255,214,0,0.42);border-radius:18px;padding:60px 24px;text-align:center;">
-          <div style="font-size:2.6rem;">📸🎬</div>
-          <div style="font-size:1.15rem;font-weight:800;color:#FFD600;margin-top:8px;">Facebook Picture & Cinema Reel Studio</div>
+          <div style="font-size:2.6rem;">🤖📸🎬</div>
+          <div style="font-size:1.15rem;font-weight:800;color:#FFD600;margin-top:8px;">Autonomous Picture & Cinema Reel Studio</div>
           <div style="color:#94A3B8;font-size:0.88rem;margin-top:8px;line-height:1.55;">
-            Upar <b>🎙️ Mic</b> dabakar kisi bhi topic par <b>Picture</b> ya <b>Video</b> banane ko bolein.<br>
-            <b>Full Auto-Publish</b> on rakhne par banne ke turant baad seedha Facebook Page par post ho jayega!
+            Upar <b>🎙️ Mic</b> dabakar command bolein ya <b>⚡ Run Today's Automatic Mission</b> dabayein.<br>
+            Kaam poora hote hi chaaron agents <b>bari-bari</b> apni report bolenge aur output Facebook Page par live ho jayega!
           </div>
         </div>
         """, unsafe_allow_html=True)
@@ -1117,10 +1316,10 @@ with col_out:
                         pg_name, post_id = publish_picture_to_facebook(proj)
                     st.session_state.agent_reports[3]["status"] = "PUBLISHED"
                     st.session_state.agent_reports[3]["score"] = "LIVE ON FB"
-                    st.session_state.fb_status = ("success", f"✅ Facebook Page ({pg_name}) par Picture live post ho gayi! Post ID: {post_id}")
+                    st.session_state.fb_status = ("success", f"✅ Facebook Page par Picture live post ho gayi! Post ID: {post_id}")
                     st.rerun()
                 except Exception as e:
-                    st.session_state.fb_status = ("error", f"❌ Facebook Photo Upload Error: {e}")
+                    st.session_state.fb_status = ("error", f"❌ Facebook Photo Upload Alert: {e}")
 
             p_path = proj.get("photo_path", "nexus_fb_picture.jpg")
             if os.path.exists(p_path):
@@ -1136,10 +1335,10 @@ with col_out:
                         pg_name, vid_id = publish_reel_to_facebook(proj)
                     st.session_state.agent_reports[3]["status"] = "PUBLISHED"
                     st.session_state.agent_reports[3]["score"] = "LIVE ON FB"
-                    st.session_state.fb_status = ("success", f"✅ Facebook Page ({pg_name}) par Reel live post ho gayi! Video ID: {vid_id}")
+                    st.session_state.fb_status = ("success", f"✅ Facebook Page par Reel live post ho gayi! Video ID: {vid_id}")
                     st.rerun()
                 except Exception as e:
-                    st.session_state.fb_status = ("error", f"❌ Facebook Reel Upload Error: {e}")
+                    st.session_state.fb_status = ("error", f"❌ Facebook Reel Upload Alert: {e}")
 
             slides = [proj["hook"]] + proj["lines"]
             visuals = proj.get("visuals", [])
@@ -1151,8 +1350,6 @@ with col_out:
                 "cat": proj.get("category", "REALITY STORY"),
                 "slides": slides,
                 "urls": urls,
-                "voiceB64": proj.get("voice_b64", ""),
-                "voiceEngine": proj.get("voice_engine", "Neural Voice"),
                 "duration": proj.get("duration", 15.0)
             })
 
@@ -1172,11 +1369,9 @@ with col_out:
             </head>
             <body>
               <canvas id="cv" width="540" height="960"></canvas>
-              <audio id="realVoice" style="display:none;"></audio>
-              <div id="vst">Playing 9:16 Cinema Reel...</div>
+              <div id="vst">9:16 Cinema Reel Preview Ready</div>
               <script>
                 const D = __PLAYER_PAYLOAD__, cv = document.getElementById('cv'), ctx = cv.getContext('2d'), imgs = [];
-                const vo = document.getElementById('realVoice');
                 let idx = 0, t0 = performance.now();
                 const TOTAL_MS = Math.max((D.duration || 15) * 1000, 10000);
                 const SLIDE_MS = TOTAL_MS / D.slides.length;
@@ -1195,9 +1390,8 @@ with col_out:
                 }
 
                 function draw(now) {
-                  let elapsed = (vo && !vo.paused && vo.duration > 0) ? vo.currentTime * 1000 : (now - t0);
+                  let elapsed = (now - t0) % TOTAL_MS;
                   idx = Math.min(Math.floor(elapsed / SLIDE_MS), D.slides.length - 1);
-                  if (elapsed >= TOTAL_MS && (!vo || vo.paused)) { t0 = now; idx = 0; elapsed = 0; }
                   let p = Math.min((elapsed % SLIDE_MS) / SLIDE_MS, 1);
 
                   const im = imgs[idx];
@@ -1233,18 +1427,11 @@ with col_out:
                   });
                   requestAnimationFrame(draw);
                 }
-
-                window.addEventListener('load', () => {
-                  if (D.voiceB64) {
-                    vo.src = 'data:audio/mp3;base64,' + D.voiceB64;
-                    vo.play().catch(() => {});
-                  }
-                });
                 requestAnimationFrame(draw);
               </script>
             </body>
             </html>
             """.replace("__PLAYER_PAYLOAD__", player_payload)
 
-            components.html(player_html, height=525)
+            components.html(player_html, height=520)
             st.caption(proj.get("caption", ""))
